@@ -20,8 +20,8 @@ It serves authentication, token refresh, server joins, profiles, and textures wh
 
 - [Armorial Wiki](https://wiki.mcnb.dev/) — ecosystem documentation
 - [Docker image](https://hub.docker.com/r/limeight/ha-hrpauth-yggdrasil-api) — published container image
-- [Armorial](https://github.com/CoreMatch/Armorial) — identity backend
-- [Armorial API Contracts](https://github.com/CoreMatch/HA-Contract) — ecosystem API contracts
+- [Armorial](https://github.com/CoreMatch/Armorial-Core) — identity backend
+- [Armorial API Contracts](https://github.com/CoreMatch/MC-Contract) — ecosystem API contracts
 
 ## Compatibility
 

@@ -17,7 +17,7 @@ import (
 )
 
 // PlayerController 提供面向 SDK 的 Game Account (Mojang bind) 相关端点。
-// 这些端点对应 HA-Contract/docs/api/openapi/hrpauth-yggdrasil-business.yaml。
+// 这些端点对应 MC-Contract/docs/api/openapi/hrpauth-yggdrasil-business.yaml。
 type PlayerController struct {
 	playerSvc  *services.PlayerService
 	httpClient *http.Client

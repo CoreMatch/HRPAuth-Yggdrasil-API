@@ -20,8 +20,8 @@ Armorial Yggdrasil API 以运行中的 Armorial 身份中心为后端，为 Mine
 
 - [Armorial Wiki](https://wiki.mcnb.dev/) — 生态文档
 - [Docker 镜像](https://hub.docker.com/r/limeight/ha-hrpauth-yggdrasil-api) — 已发布的容器镜像
-- [Armorial](https://github.com/CoreMatch/Armorial) — 身份后端
-- [Armorial API Contracts](https://github.com/CoreMatch/HA-Contract) — 生态 API 契约
+- [Armorial](https://github.com/CoreMatch/Armorial-Core) — 身份后端
+- [Armorial API Contracts](https://github.com/CoreMatch/MC-Contract) — 生态 API 契约
 
 ## 兼容性
 

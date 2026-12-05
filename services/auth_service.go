@@ -24,7 +24,7 @@ type AuthService struct {
 
 // Sentinel errors returned by ProxyRegister so the internal controller can
 // map them onto the stable HTTP semantics of /internal/proxy-register
-// (HA-Contract hrpauth-yggdrasil-business.yaml).
+// (MC-Contract hrpauth-yggdrasil-business.yaml).
 var (
 	// ErrUsernameAlreadyBound: the requested username collides with an
 	// account that is not in an open mbe bind window (mbe=0, or already

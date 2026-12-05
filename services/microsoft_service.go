@@ -13,7 +13,7 @@ import (
 	"github.com/lnb/HRPAuth-Yggdrasil-API/config"
 )
 
-// Microsoft-login mapping (HA-Contract hrpauth-yggdrasil-business.yaml
+// Microsoft-login mapping (MC-Contract hrpauth-yggdrasil-business.yaml
 // /authserver/microsoft, /player/microsoft-bind, /player/microsoft-unbind).
 //
 // The server never trusts client-supplied uuid/name claims: the Minecraft

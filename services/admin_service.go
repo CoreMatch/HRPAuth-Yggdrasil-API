@@ -16,7 +16,7 @@ import (
 var ErrMojangUUIDAlreadyBound = errors.New("mojang_uuid already bound to target account")
 
 // AdminService implements the game-side half of the claim and force-bind
-// flows (HA-Contract hrpauth-yggdrasil-business.yaml: /admin/claim-user,
+// flows (MC-Contract hrpauth-yggdrasil-business.yaml: /admin/claim-user,
 // /admin/force-bind). Core-side steps (user provisioning, credential
 // verification) are done by the caller through clients.CoreClient before
 // these methods run; everything here stays inside the local database so it

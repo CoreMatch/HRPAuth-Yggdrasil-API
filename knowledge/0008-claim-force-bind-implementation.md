@@ -13,7 +13,7 @@ confirmed deprecated with no successor.
 
 ## Decision
 
-- **`POST /admin/claim-user`** (contract: HA-Contract
+- **`POST /admin/claim-user`** (contract: MC-Contract
   `hrpauth-yggdrasil-business.yaml`): OAuth2 service token with scope
   `user.claim.as-service` (resolved through the core's extended
   `/internal/verify-token`, which reports `is_service` + `scopes`,
@@ -80,7 +80,7 @@ confirmed deprecated with no successor.
   (merged `9e3df63`); contract `c66e5b2` + `ee94fc8`; WinnerProxy `6209967`
   (merged `9c6692d`); Spigot path fix `e8067dd` (merged `ac1f46e`).
 - Follow-up implementations: mbe bind branch `cfb29bc` (merged `66c8c41`;
-  contract HA-Contract `ff62f2b`; tests in
+  contract MC-Contract `ff62f2b`; tests in
   `services/auth_service_mbe_test.go`). Force-bind auth on the service-token
   scope `d2a9834` (merged `1467f1b`; core scope HRPAuth `4d70784`, contract
   `895ea1b`, Spigot `0d79e8b`).

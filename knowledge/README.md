@@ -54,5 +54,5 @@ Each entry is one page in ADR style:
 | [0014](0014-interaction-contract.md) | External Interaction Contract | accepted |
 | [0015](0015-mojang-skin-sync.md) | Official Skin Auto-Sync After Mojang Bind | accepted |
 
-Entries 0010–0014 were migrated back from HA-Contract on 2026-11-07
+Entries 0010–0014 were migrated back from MC-Contract on 2026-11-07
 (source: HA-Contract@bab2a05); each file carries a provenance line.

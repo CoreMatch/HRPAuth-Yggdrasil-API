@@ -73,7 +73,7 @@ Core integration is **switched on solely by filling `core_api.client_id` /
   `/services/sdk-packages`. On HTTP 409 (package name already exists) the old
   package is DELETEd and the upload retried exactly once
   (`controllers/sdk_upload.go::UploadSDKPackage`,
-  `clients/core_client.go:L312-L341 fp=e526234b ~ if resp.StatusCode == http.StatusConflict {`).
+  `clients/core_client.go:L441-L443 fp=eb65cef0 ~ if resp.StatusCode == http.StatusConflict {`).
   `manifest.json` profile-card priorities are patched from
   `microservice.profile_cards` config before packing
   (`controllers/sdk_upload.go::patchManifest`).
@@ -88,7 +88,7 @@ Core integration is **switched on solely by filling `core_api.client_id` /
   RSA key pair, `controllers/startup_controller.go::createDefaultConfig`) with
   empty `core_api` credentials; the operator must fill them and restart to join
   the ecosystem. This is the documented deployment path
-  (`README.md:L50-L63 fp=81b3a0d6 ~ Configuration (required fields)`).
+  (`README.md:L50-L63 @ 892bcce` (the section was dropped by the `ec4108d` README rewrite)).
 - Because registration failures are warnings, a misconfigured production service
   "runs" but is invisible to the core relay — the game client reachability breaks
   silently until logs are read. Presence TTL is 120 s
@@ -106,7 +106,7 @@ Core integration is **switched on solely by filling `core_api.client_id` /
 - `security_level: 0` is intentional: Yggdrasil endpoints must be reachable by game
   clients that have no HRPAuth session. The trade-off is that all relayed
   Yggdrasil paths are anonymously reachable and must defend themselves (rate
-  limiting, token checks) — see [xref] HA-Contract
+  limiting, token checks) — see [xref] MC-Contract
   `docs/dev/HRPAuth/microservices.md` for the level model.
 
 ## Evidence
@@ -138,6 +138,6 @@ All paths relative to this repository unless noted.
   priorities config `config.yaml:L16-L18 fp=7c6d9913 ~ profile_cards:`.
 - Proxy-first credential verification:
   `services/auth_service.go::VerifyCredentials`.
-- SDK package format and broker role of the core: [xref] HA-Contract
+- SDK package format and broker role of the core: [xref] MC-Contract
   `docs/dev/HRPAuth/sdk-package.md` ("Design Positioning", "Data Flow") —
   checked in this pass.

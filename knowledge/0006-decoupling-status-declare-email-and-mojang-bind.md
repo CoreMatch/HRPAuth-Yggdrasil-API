@@ -9,7 +9,7 @@ monolith that the author intended to decouple into this service:
 `POST /user/declare-email` (service-token endpoint writing a user's email, with
 uniqueness check) and `POST /user/mojang-bind-enable` (the `mbe` opt-in that
 lets a colliding Mojang player bind to an existing username). The author's
-success criterion for the move: endpoints need not be replicated 1:1 fp=0c1614d3 — the
+success criterion for the move: endpoints need not be replicated 1:1 — the
 functional logic and outward behavior must have moved. This entry records where
 each capability stands now.
 
@@ -21,7 +21,7 @@ each capability stands now.
 `services/player_service.go::DisableMojangBind`), with a 15-minute auto-revert
 for enabled-but-unbound accounts (`services/mbe_timeout.go::MBETimeout`, swept
 by `controllers/mbe_timeout_controller.go::MBETimeoutCleanupController`). The
-endpoint is contracted [xref] (HA-Contract `hrpauth-yggdrasil-business.yaml:272-293`)
+endpoint is contracted [xref] (MC-Contract `hrpauth-yggdrasil-business.yaml:272-293`)
 and has a WebUI page (`sdk/src/components/MojangBindContent.tsx`). Two design
 points:
 
@@ -74,6 +74,6 @@ All paths relative to this repository unless noted.
 - Completion branch: `services/auth_service.go::ProxyRegister` (`ProxyRegister`
   collision handling).
 - declare-email absence: ecosystem-wide grep (HASkinLib, HASkinProxy,
-  HRPAuth-Spigot, BS2HA, HRPAuth-Web, deployer, SDKHandler) returns no
-  successor endpoint; contract entry marked deprecated [xref] (HA-Contract `hrpauth-business.yaml:232-247`).
+  HRPAuth-Velocity, BS2HA, Armorial-WebUI, deployer, SDKHandler) returns no
+  successor endpoint; contract entry marked deprecated [xref] (MC-Contract `hrpauth-business.yaml:232-247`).
 - cbh ownership: `models/models.go::CBH`.

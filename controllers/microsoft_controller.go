@@ -17,7 +17,7 @@ import (
 )
 
 // MicrosoftController implements the Microsoft-login mapping endpoints
-// (HA-Contract hrpauth-yggdrasil-business.yaml 1.2.0):
+// (MC-Contract hrpauth-yggdrasil-business.yaml 1.2.0):
 //
 //	POST /authserver/microsoft      — exchange an MC token for a Yggdrasil session
 //	POST /player/microsoft-bind     — voluntary on-the-spot bind (Bearer)

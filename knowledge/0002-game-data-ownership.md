@@ -32,7 +32,7 @@ Key points:
   migration `000004_profile_keys` created `profile_keys`. All five now exist
   only here.
 - **`accounts` is the bridge table introduced by the split.** It maps
-  `core_user_id` (the core's `users.uuid`) 1:1 fp=0c1614d3 to a game account and carries the
+  `core_user_id` (the core's `users.uuid`) 1:1 to a game account and carries the
   Mojang-binding and proxy/bot flags (`mbe`, `cbh`) plus the official skin
   sync state (`skin_sync`, `skin_sync_mark`, ADR-0015,
   `database/migrations/000002_account_skin_sync.up.sql`)

@@ -15,7 +15,7 @@ feature.
 
 - Standard texture write paths (`PUT/DELETE /api/user/profile/...`) were
   deliberately not migrated; the business wrappers are the supported surface
-  [xref] (HA-Contract `yggdrasil-api.md:170-172`).
+  [xref] (MC-Contract `yggdrasil-api.md:170-172`).
 - `/texture/rewrite-callback` became read-time lazy rewriting
   (`services/texture_service.go::RewriteTexturesProperty`).
 - `/generate-key` became first-run automatic key generation
@@ -31,7 +31,7 @@ feature.
 **Resolved by author decision (ADR-0008):**
 
 - `/admin/claim-user` and `/admin/force-bind` are implemented in this service,
-  covering the live HRPAuth-Spigot consumers.
+  covering the live HRPAuth-Velocity consumers.
 - `change-profile-name` is deliberately not restored as an endpoint; the lazy
   username pull renames the profile (uniqueness conflict → keep old name).
 - `declare-email` is confirmed deprecated with no successor; the claim flow
@@ -63,8 +63,8 @@ All paths relative to this repository unless noted.
   `services/texture_service.go::RewriteTexturesProperty`,
   `services/auth_service.go::getCachedUsername` (lazy pull incl. cleanup of deleted
   core users), `services/auth_service.go::ProxyRegister` (mbe bind branch).
-- Live Spigot consumers of claim/force-bind: [xref] HRPAuth-Spigot `src/main/java/com/hrp/auth/proxy/RegisterCommand.java:74`, `ForceBindCommand.java:79`, registered in `HrpAuthProxy.java:53-54`.
-- Contract records: [xref] HA-Contract `yggdrasil-api.md` (§6 note
+- Live Spigot consumers of claim/force-bind: [xref] HRPAuth-Velocity `src/main/java/com/hrp/auth/proxy/RegisterCommand.java:74`, `ForceBindCommand.java:79`, registered in `HrpAuthProxy.java:53-54`.
+- Contract records: [xref] MC-Contract `yggdrasil-api.md` (§6 note
   :170-172, §Data Consistency), `hrpauth-yggdrasil-business.yaml`
   (`/admin` endpoints), `hrpauth-business.yaml:232-247` (declare-email
   deprecation).

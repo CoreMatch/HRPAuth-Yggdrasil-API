@@ -76,7 +76,7 @@ automatically**, with a per-account opt-out.
   so re-enabling always re-syncs; while disabled, no bind or login touches
   the profile textures. `GET /player` and the toggle responses report the
   state in `skin_sync` (`services/player_service.go::PlayerInfo`).
-- **Contract.** Registered first as HA-Contract
+- **Contract.** Registered first as MC-Contract
   `docs/api/openapi/hrpauth-yggdrasil-business.yaml` version 1.1.0
   (two toggle endpoints, `skin_sync` in the player summary, sync notes on
   `/register`, `/internal/proxy-register`, `/admin/claim-user`,
@@ -100,7 +100,7 @@ automatically**, with a per-account opt-out.
 ## Evidence
 
 - Implementation: this repository, branch
-  `feat/mojang-skin-sync-20261108` (contract HA-Contract `c23c22d`).
+  `feat/mojang-skin-sync-20261108` (contract MC-Contract `c23c22d`).
 - Tests: `services/skin_sync_test.go` (apply/idempotency, upstream
   unreachable, upstream 5xx, no-official-skin clearing, toggle-off
   protection, all bind entry-point triggers, toggle endpoints, login-retry

@@ -176,7 +176,7 @@ func main() {
 
 	r.GET("/", yggdrasilCtrl.Meta)
 	// 专用存活探针：不查数据库、不做重活，供容器 healthcheck 使用。
-	// 契约：HA-Contract docs/api/openapi/hrpauth-yggdrasil-business.yaml `/health`。
+	// 契约：MC-Contract docs/api/openapi/hrpauth-yggdrasil-business.yaml `/health`。
 	r.GET("/health", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{
 			"success": true,

@@ -29,7 +29,7 @@ Session semantics in `services/auth_service.go`:
   performs no expiry comparison
   (`controllers/yggdrasil_controller.go::HasJoined`); a miss yields
   `204` per the Yggdrasil convention
-  [xref] (HA-Contract `docs/dev/HRPAuth/yggdrasil-api.md`).
+  [xref] (MC-Contract `docs/dev/HRPAuth/yggdrasil-api.md`).
 - **Expiry only matters for garbage collection**: a background job every 24 h
   deletes rows whose `expires_at` is more than 24 h in the past
   (`CleanupExpiredSessions`, `services/auth_service.go::RecordLoginAttempt`;
@@ -73,7 +73,7 @@ All paths relative to this repository unless noted.
   `controllers/startup_controller.go::buildDefaultConfig`.
 - IP check flag and default off: `config.yaml:L41-L41 fp=9cc042f2 ~ enable_ip_check: false`,
   `controllers/yggdrasil_controller.go::HasJoined`.
-- 204-on-failure convention: [xref] HA-Contract
+- 204-on-failure convention: [xref] MC-Contract
   `docs/dev/HRPAuth/yggdrasil-api.md`, Sessionserver section — checked in this
   pass.
 - Motivation (short expiry broke long-lived players): recorded in project working

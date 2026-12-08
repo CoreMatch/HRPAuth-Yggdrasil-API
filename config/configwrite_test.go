@@ -62,15 +62,11 @@ func TestRewriteClientCredentialsReplacesCoreAPIPair(t *testing.T) {
 		t.Error("unrelated fields must survive the rewrite")
 	}
 
-	bak, err := os.ReadFile(path + ".bak")
-	if err != nil {
-		t.Fatalf("read backup: %v", err)
-	}
-	if string(bak) != rewriteFixture {
-		t.Error(".bak must contain the pre-change content")
+	if _, err := os.Stat(path + ".bak"); !os.IsNotExist(err) {
+		t.Fatal("write-back must not create a backup containing the Super Secret")
 	}
 
-	for _, p := range []string{path, path + ".bak"} {
+	for _, p := range []string{path} {
 		info, err := os.Stat(p)
 		if err != nil {
 			t.Fatalf("stat %s: %v", p, err)

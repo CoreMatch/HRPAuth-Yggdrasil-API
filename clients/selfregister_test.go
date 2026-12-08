@@ -12,29 +12,32 @@ import (
 
 // stubHRPAuth simulates the two HRPAuth endpoints the startup credential
 // resolution talks to. registerStatus/registerBody control POST
-// /oauth/register; tokenStatus controls POST /oauth/token.
+// /internal/oauth/clients; tokenStatus controls POST /oauth/token.
 type stubHRPAuth struct {
 	registerStatus int
 	registerBody   string
 	tokenStatus    int
 
-	registerAuth string // captured Authorization header of the register call
-	registerName string // captured client_name of the register call
-	tokenAuth    string
-	presenceAuth string
-	presenceName string
+	registerAuth   string // captured Authorization header of the register call
+	registerName   string // captured client_id of the issuance call
+	registerScopes []string
+	tokenAuth      string
+	presenceAuth   string
+	presenceName   string
 }
 
 func (s *stubHRPAuth) server() *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/oauth/register":
+		case "/internal/oauth/clients":
 			s.registerAuth = r.Header.Get("Authorization")
 			var body struct {
-				ClientName string `json:"client_name"`
+				ClientName string   `json:"client_id"`
+				Scopes     []string `json:"scopes"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			s.registerName = body.ClientName
+			s.registerScopes = body.Scopes
 			w.WriteHeader(s.registerStatus)
 			_, _ = io.WriteString(w, s.registerBody)
 		case "/oauth/token":
@@ -61,14 +64,15 @@ func basicHeader(id, secret string) string {
 func TestResolveServiceCredentialsExchangeSuccess(t *testing.T) {
 	stub := &stubHRPAuth{
 		registerStatus: http.StatusCreated,
+		tokenStatus:    http.StatusOK,
 		registerBody: `{"success":true,"data":{` +
 			`"client_id":"HRPAuth-Yggdrasil-API","client_secret":"low-secret",` +
-			`"client_id_issued_at":1700000000,"client_secret_expires_at":0,"scope":""}}`,
+			`"credential_id":"bootstrap","scopes":["ops.sdk.write"]}}`,
 	}
 	srv := stub.server()
 	defer srv.Close()
 
-	res, err := ResolveServiceCredentials(srv.URL, "HRPAuth-Yggdrasil-API", "hrpauth-internal-super", "super-secret", nil)
+	res, err := ResolveServiceCredentials(srv.URL, "HRPAuth-Yggdrasil-API", "hrpauth-internal-super", "super-secret", nil, "ops.sdk.write")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -82,8 +86,15 @@ func TestResolveServiceCredentialsExchangeSuccess(t *testing.T) {
 		t.Errorf("register Authorization = %q, want client_secret_basic of the configured pair", stub.registerAuth)
 	}
 	if stub.registerName != "HRPAuth-Yggdrasil-API" {
-		t.Errorf("register client_name = %q, want the presence service name", stub.registerName)
+		t.Errorf("register client_id = %q, want the configured service ID", stub.registerName)
 	}
+	if len(stub.registerScopes) != 1 || stub.registerScopes[0] != "ops.sdk.write" {
+		t.Fatalf("bootstrap requested %v instead of the required scope", stub.registerScopes)
+	}
+	if stub.tokenAuth != basicHeader(stub.registerName, "low-secret") {
+		t.Fatal("issued secret was not verified with the token endpoint")
+	}
+
 }
 
 func TestResolveServiceCredentialsSuperRejected(t *testing.T) {

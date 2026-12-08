@@ -4,6 +4,7 @@ import (
 	"embed"
 	"log"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -92,13 +93,14 @@ func main() {
 	}
 
 	config.Load()
+	if id, secret := os.Getenv("YGG_CLIENT_ID"), os.Getenv("YGG_CLIENT_SECRET"); id != "" || secret != "" {
+		if id == "" || secret == "" {
+			log.Fatal("YGG_CLIENT_ID and YGG_CLIENT_SECRET must be supplied together")
+		}
+		config.AppConfig.CoreAPI.ClientID, config.AppConfig.CoreAPI.ClientSecret = id, secret
+	}
 
-	// Startup credential resolution: when the configured core_api
-	// credentials are Armorial's built-in super client, they are exchanged
-	// for this service's own low-privilege client via POST /oauth/register
-	// (RFC 7591 protected registration) and the super secret is discarded
-	// from memory. Must run before any core_api client is constructed
-	// (utils.GetCoreAPIClient captures the credentials on first use).
+	// Resolve credentials before constructing clients that call Armorial.
 	resolveCoreCredentials()
 
 	database.Init()
@@ -275,15 +277,7 @@ func main() {
 	r.Run(config.AppConfig.Server.Port)
 }
 
-// resolveCoreCredentials implements the startup credential resolution for
-// the core_api client credentials: when they turn out to be Armorial's
-// built-in super client, they are exchanged for this service's own
-// low-privilege client via POST /oauth/register (RFC 7591 protected
-// registration) and the super secret is discarded from memory; credentials
-// that are already a per-service client are verified and reused unchanged
-// (idempotent path — no exchange, no write-back). Any failure aborts
-// startup: super credentials must never reach business requests, and there
-// is no fallback to running with unverified credentials.
+// resolveCoreCredentials exchanges bootstrap credentials before runtime use.
 func resolveCoreCredentials() {
 	core := &config.AppConfig.CoreAPI
 	if core.ClientID == "" || core.ClientSecret == "" {
@@ -291,29 +285,14 @@ func resolveCoreCredentials() {
 	}
 	serviceName := config.AppConfig.Microservice.Name
 	if serviceName == "" {
-		log.Fatalf("credential resolution requires microservice.name (the presence-registered service name)")
+		log.Fatalf("credential resolution requires a stable microservice.name")
 	}
 	baseURL := strings.TrimRight(core.BaseURL, "/")
 	superID, superSecret := core.ClientID, core.ClientSecret
 
-	// The register endpoint only accepts presence-registered service
-	// names, so the bonjour handshake goes first. It is a plain request:
-	// no token may be attached before the credentials are resolved (the
-	// super secret is used for the exchange call only). The background
-	// RegisterService re-upserts presence later with root_metadata.
-	if err := clients.RegisterPresencePlain(baseURL, clients.PresenceRequest{
-		Name:          serviceName,
-		TTLSeconds:    config.AppConfig.Microservice.TTLSeconds,
-		SecurityLevel: 0, // Level 0 to allow anonymous relay for Yggdrasil
-		Scope: &clients.PresenceScope{
-			Name:          "yggdrasil-api",
-			FrontendAreas: []string{"webui-dash"},
-		},
-	}, nil); err != nil {
-		log.Printf("Presence: bootstrap registration failed: %v (a super-credential exchange will be rejected until presence succeeds)", err)
-	}
-
-	res, err := clients.ResolveServiceCredentials(baseURL, serviceName, superID, superSecret, nil)
+	res, err := clients.ResolveServiceCredentials(baseURL, serviceName, superID, superSecret, nil,
+		"ops.token.verify", "ops.credentials.verify", "ops.users.read", "ops.users.claim",
+		"ops.migrations.read", "ops.migrations.rollback", "ops.presence.key", "ops.sdk.write")
 	if err != nil {
 		log.Fatalf("credential resolution failed (refusing to start with unverified or super credentials): %v", err)
 	}
@@ -326,21 +305,16 @@ func resolveCoreCredentials() {
 	}
 }
 
-// applyResolvedCredentialsToConfigFile attempts the atomic config-file
-// write-back after a successful exchange. Entrypoint-rendered deployments
-// (CONFIG_TEMPLATE/RENDERED_CONFIG) are only warned about; a failed
-// write-back is not fatal — the service keeps running with the in-memory
-// credentials and the next startup exchanges again (the secret is stable
-// server-side via Armorial get-or-create).
+// applyResolvedCredentialsToConfigFile only changes a matching local YAML pair.
 func applyResolvedCredentialsToConfigFile(superID, superSecret string, res *clients.Resolution) {
-	if config.IsRenderedDeployment() {
-		log.Printf("WARN: config file is entrypoint-rendered (CONFIG_TEMPLATE/RENDERED_CONFIG); per-service credentials were NOT written back — set core_api.client_id/client_secret on the template/environment side instead; this deployment will exchange again on every start")
+	if config.IsRenderedDeployment() || os.Getenv("YGG_CLIENT_SECRET") != "" {
+		log.Printf("credentials: replace the deployment bootstrap input with the dedicated %q credential before restarting", res.ClientID)
 		return
 	}
 	configPath := filepath.Join(config.ConfigFileDir, config.ConfigFileName)
 	n, err := config.RewriteClientCredentials(configPath, superID, superSecret, res.ClientID, res.ClientSecret, []string{"core_api"})
 	if err != nil {
-		log.Printf("ERROR: config file could not be rewritten with the per-service credentials (the service keeps running with the in-memory credentials): %v — next startup will perform the exchange again", err)
+		log.Printf("ERROR: config file could not be rewritten with the per-service credentials (the service keeps running with the in-memory credentials): %v; inject the dedicated credential before restarting", err)
 		return
 	}
 	log.Printf("credentials: config file rewritten with per-service client %q (sections replaced=%d, previous content kept at %s.bak)", res.ClientID, n, configPath)

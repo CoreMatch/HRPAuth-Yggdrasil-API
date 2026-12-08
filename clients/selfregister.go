@@ -9,7 +9,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
+	"time"
 )
 
 // HTTPDoer is the minimal interface the self-registration client needs
@@ -22,131 +24,86 @@ type HTTPDoer interface {
 // neither the Armorial built-in super client nor a valid service client.
 // Startup must abort with this error; there is deliberately no fallback to
 // running business traffic with unverified or super credentials.
+var errCredentialUpstream = errors.New("Armorial: upstream unavailable")
+
 var ErrCredentialsRejected = errors.New("clients: credentials rejected")
 
-// Resolution is the outcome of the startup credential resolution.
+// Resolution contains verified credentials for this service's runtime requests.
 type Resolution struct {
 	ClientID     string
 	ClientSecret string
-	// Exchanged reports whether the configured super credentials were
-	// exchanged for this service's own low-privilege client through
-	// POST /oauth/register. When false the configured credentials were
-	// confirmed to be an ordinary service client and are reused as-is.
-	Exchanged bool
+	Exchanged    bool
 }
 
-// registrationEnvelope mirrors the Armorial POST /oauth/register response:
-// the unified envelope carries the RFC 7591 client metadata both in
-// data and flattened at the top level.
-type registrationEnvelope struct {
-	ClientID              string                `json:"client_id"`
-	ClientSecret          string                `json:"client_secret"`
-	ClientIDIssuedAt      int64                 `json:"client_id_issued_at"`
-	ClientSecretExpiresAt int64                 `json:"client_secret_expires_at"`
-	Scope                 string                `json:"scope"`
-	Code                  string                `json:"code"`
-	Message               string                `json:"message"`
-	Data                  *registrationEnvelope `json:"data"`
-}
-
-// ResolveServiceCredentials classifies the configured Armorial credentials
-// and, when they turn out to be the built-in super client, exchanges them
-// for this service's own low-privilege client via POST /oauth/register
-// (RFC 7591 protected registration; the super client authenticates with
-// client_secret_basic).
-//
-// Classification — the register endpoint only authenticates the super
-// client, so its answer is authoritative:
-//
-//   - 201: super credentials; the exchanged per-service client is
-//     returned (Exchanged=true). The response secret is stable across
-//     restarts (Armorial get-or-create), so it never needs persisting by
-//     this service.
-//   - 400 invalid_client_metadata: super credentials, but the
-//     registration was rejected (service name not presence-registered,
-//     scope outside the allowlist, malformed body). Fatal — the exchange
-//     cannot be retried with different metadata by this service.
-//   - 401: not the super client. The credentials are then verified with a
-//     plain client_credentials token request; success means the service
-//     already holds its own low-privilege client (idempotent path:
-//     Exchanged=false, nothing may be written back).
-//
-// Every failure is returned as an error. Callers must abort startup
-// rather than fall back to running business traffic with the configured
-// credentials: super credentials must never reach business requests, and
-// unverified credentials must not be trusted.
-//
-// serviceName must be the name this service registers under via
-// /services/presence — Armorial rejects registration for unknown names.
-// The caller is responsible for completing the presence handshake before
-// invoking this function.
-func ResolveServiceCredentials(rootURL, serviceName, clientID, clientSecret string, doer HTTPDoer) (*Resolution, error) {
+// ResolveServiceCredentials probes the Core issuance endpoint. A Super
+// Client may create this client's dedicated credential once; an ordinary
+// client shall receive 401 and proceed to verify its own credentials.
+func ResolveServiceCredentials(rootURL, serviceName, clientID, clientSecret string, doer HTTPDoer, scopes ...string) (*Resolution, error) {
 	httpClient := plainHTTPClient(doer)
 	rootURL = strings.TrimRight(rootURL, "/")
-
-	registerURL, err := url.JoinPath(rootURL, "/oauth/register")
+	issueURL, err := url.JoinPath(rootURL, "/internal/oauth/clients")
 	if err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(map[string]string{"client_name": serviceName})
+	request := struct {
+		ClientID     string   `json:"client_id"`
+		CredentialID string   `json:"credential_id"`
+		Scopes       []string `json:"scopes"`
+	}{serviceName, "bootstrap", append([]string{}, scopes...)}
+	body, err := json.Marshal(request)
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequest(http.MethodPost, registerURL, bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, issueURL, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Basic "+basicAuth(clientID, clientSecret))
-
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("clients: credential exchange request failed: %w", err)
+		return nil, fmt.Errorf("%w: credential issuance request failed: %v", errCredentialUpstream, err)
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("clients: credential exchange response read failed: %w", err)
-	}
-
 	switch resp.StatusCode {
 	case http.StatusCreated:
-		var env registrationEnvelope
-		if err := json.Unmarshal(raw, &env); err != nil {
-			return nil, fmt.Errorf("clients: credential exchange response undecodable: %w", err)
+		var result struct {
+			Data struct {
+				ClientID     string   `json:"client_id"`
+				CredentialID string   `json:"credential_id"`
+				ClientSecret string   `json:"client_secret"`
+				Scopes       []string `json:"scopes"`
+			} `json:"data"`
 		}
-		meta := &env
-		if env.Data != nil && env.Data.ClientID != "" {
-			meta = env.Data
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&result); err != nil {
+			return nil, fmt.Errorf("Armorial: unreadable issuance response; check deployment credentials or rotate %q explicitly", serviceName)
 		}
-		if meta.ClientID == "" || meta.ClientSecret == "" {
-			return nil, errors.New("clients: credential exchange returned no client credentials")
+		if result.Data.ClientID != serviceName || result.Data.CredentialID != request.CredentialID ||
+			result.Data.ClientSecret == "" || result.Data.ClientSecret == clientSecret ||
+			!slices.Equal(result.Data.Scopes, request.Scopes) {
+			return nil, errors.New("Armorial: issued credential does not match the requested identity and scopes")
 		}
-		return &Resolution{ClientID: meta.ClientID, ClientSecret: meta.ClientSecret, Exchanged: true}, nil
-
-	case http.StatusBadRequest:
-		// Authentication passed (only the super client gets this far),
-		// but the registration metadata was rejected.
-		var env registrationEnvelope
-		_ = json.Unmarshal(raw, &env)
-		detail := env.Message
-		if detail == "" {
-			detail = string(raw)
+		if err := verifyServiceCredentials(rootURL, result.Data.ClientID, result.Data.ClientSecret, httpClient); err != nil {
+			return nil, err
 		}
-		return nil, fmt.Errorf("clients: super credentials detected but self-registration was rejected (%s): %s", env.Code, detail)
-
+		return &Resolution{ClientID: result.Data.ClientID, ClientSecret: result.Data.ClientSecret, Exchanged: true}, nil
 	case http.StatusUnauthorized:
-		// Not the super client: verify that the credentials are a valid
-		// ordinary service client before trusting them.
 		if err := verifyServiceCredentials(rootURL, clientID, clientSecret, httpClient); err != nil {
 			return nil, err
 		}
-		return &Resolution{ClientID: clientID, ClientSecret: clientSecret, Exchanged: false}, nil
-
+		return &Resolution{ClientID: clientID, ClientSecret: clientSecret}, nil
+	case http.StatusConflict:
+		return nil, fmt.Errorf("Armorial: client %q already exists; inject its dedicated credentials or rotate explicitly", serviceName)
+	case http.StatusBadRequest:
+		var result struct{ Code, Message string }
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&result)
+		return nil, fmt.Errorf("Armorial: service credential issuance rejected (%s): %s", result.Code, result.Message)
 	default:
-		_, _ = io.Copy(io.Discard, resp.Body)
-		return nil, fmt.Errorf("clients: credential exchange answered status %d", resp.StatusCode)
+		if resp.StatusCode >= 500 {
+			return nil, fmt.Errorf("%w: credential issuance answered status %d", errCredentialUpstream, resp.StatusCode)
+		}
+		return nil, fmt.Errorf("Armorial: credential issuance answered status %d", resp.StatusCode)
 	}
 }
 
@@ -218,10 +175,10 @@ func basicAuth(clientID, clientSecret string) string {
 }
 
 func plainHTTPClient(doer HTTPDoer) *http.Client {
-	if doer != nil {
-		if httpClient, ok := doer.(*http.Client); ok {
-			return httpClient
-		}
+	client := http.Client{Timeout: 15 * time.Second}
+	if existing, ok := doer.(*http.Client); ok {
+		client = *existing
 	}
-	return http.DefaultClient
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &client
 }

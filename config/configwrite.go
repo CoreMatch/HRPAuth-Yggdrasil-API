@@ -37,7 +37,7 @@ func IsRenderedDeployment() bool {
 //
 // Safety properties:
 //
-//   - The pre-change file is preserved as path + ".bak".
+//   - No backup is made because the previous file holds the Super Secret.
 //   - The new content is written to a temporary file in the same
 //     directory, validated by re-parsing it, tightened to 0600 (never
 //     world-readable), then renamed over the original — the rename is
@@ -53,6 +53,13 @@ func RewriteClientCredentials(path, oldID, oldSecret, newID, newSecret string, s
 		return 0, errors.New("refusing to rewrite credentials with empty values")
 	}
 
+	info, err := os.Lstat(path)
+	if err != nil {
+		return 0, fmt.Errorf("inspect current config: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0222 == 0 {
+		return 0, errors.New("config file is not a writable regular file")
+	}
 	orig, err := os.ReadFile(path)
 	if err != nil {
 		return 0, fmt.Errorf("read current config: %w", err)
@@ -105,12 +112,6 @@ func RewriteClientCredentials(path, oldID, oldSecret, newID, newSecret string, s
 		return 0, fmt.Errorf("rewritten config failed validation: %w", err)
 	}
 
-	// Backup the current file (kept at 0600 as well — it contains the
-	// old super secret).
-	if err := os.WriteFile(path+".bak", orig, 0600); err != nil {
-		return 0, fmt.Errorf("write backup %s.bak: %w", path, err)
-	}
-
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-*.tmp")
 	if err != nil {
 		return 0, fmt.Errorf("create temp file: %w", err)
@@ -127,6 +128,10 @@ func RewriteClientCredentials(path, oldID, oldSecret, newID, newSecret string, s
 	}
 	if err := tmp.Close(); err != nil {
 		return 0, fmt.Errorf("close temp file: %w", err)
+	}
+	current, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(current, orig) {
+		return 0, errors.New("config changed during credential write-back")
 	}
 	if err := os.Rename(tmpName, path); err != nil {
 		return 0, fmt.Errorf("replace config file: %w", err)

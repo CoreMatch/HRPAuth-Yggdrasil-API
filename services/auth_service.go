@@ -654,9 +654,15 @@ func (as *AuthService) CleanupExpiredTokens() int64 {
 }
 
 func (as *AuthService) GetProfileByID(profileID string) *ProfileInfo {
+	profile, _ := as.LookupProfileByID(profileID)
+	return profile
+}
+
+// LookupProfileByID lets callers distinguish absence from a failed lookup.
+func (as *AuthService) LookupProfileByID(profileID string) (*ProfileInfo, error) {
 	var profile models.Profile
 	if err := database.DB.Where("id = ?", profileID).First(&profile).Error; err != nil {
-		return nil
+		return nil, err
 	}
 
 	var account models.Account
@@ -671,7 +677,7 @@ func (as *AuthService) GetProfileByID(profileID string) *ProfileInfo {
 		ID:    profile.ID,
 		Name:  profile.Name,
 		Model: profile.Model,
-	}
+	}, nil
 }
 
 func (as *AuthService) IsProfileOwnedByAccount(profileID string, accountID int) bool {

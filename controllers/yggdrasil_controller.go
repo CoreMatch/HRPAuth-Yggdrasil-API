@@ -12,6 +12,7 @@ import (
 	"github.com/lnb/HRPAuth-Yggdrasil-API/config"
 	"github.com/lnb/HRPAuth-Yggdrasil-API/services"
 	"github.com/lnb/HRPAuth-Yggdrasil-API/utils"
+	"gorm.io/gorm"
 )
 
 type YggdrasilController struct {
@@ -512,10 +513,16 @@ func (yc *YggdrasilController) ProfileQuery(c *gin.Context) {
 	unsignedStr := c.DefaultQuery("unsigned", "true")
 	unsigned := unsignedStr == "true"
 
-	profile := yc.authService.GetProfileByID(uuid)
-	if profile == nil {
+	profile, err := yc.authService.LookupProfileByID(uuid)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		log.Printf("[YGG-BIZ] request_id=%s action=profile_query uuid=%s result=not_found status=%d", c.GetString("request_id"), uuid, http.StatusNotFound)
 		sendYggdrasilError(c, "ProfileNotFoundException", "No such profile.", http.StatusNotFound)
+		return
+	}
+
+	if err != nil {
+		log.Printf("[YGG-BIZ] request_id=%s action=profile_query result=lookup_failed status=%d", c.GetString("request_id"), http.StatusServiceUnavailable)
+		sendYggdrasilError(c, "ServiceUnavailableException", "Profile lookup temporarily unavailable.", http.StatusServiceUnavailable)
 		return
 	}
 

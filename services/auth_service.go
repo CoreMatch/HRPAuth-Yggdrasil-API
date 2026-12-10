@@ -189,36 +189,41 @@ func (as *AuthService) ProxyRegister(username, password, mojangUUID string) (*mo
 		return nil, nil, ErrInvalidMojangUUID
 	}
 
-	// Model B: the premium identity lives on the profile, so the
-	// already-bound lookup goes profiles.mojang_uuid -> account.
-	var boundProfile models.Profile
-	err := database.DB.Where("mojang_uuid = ?", mojangUUID).First(&boundProfile).Error
-	if err == nil {
-		// Idempotent: return existing
-		var account models.Account
-		database.DB.Where("id = ?", boundProfile.AccountID).First(&account)
-		// A repeated proxy registration of an already-bound player is the
-		// natural retry point for a skin sync that failed the first time.
-		NewSkinSyncService().RequestSkinSync(boundProfile.ID, "proxy_register")
-		return &account, &boundProfile, nil
+	if account, profile, err := as.findProxyProfile(mojangUUID); !errors.Is(err, gorm.ErrRecordNotFound) {
+		return account, profile, err
 	}
 
-	// Check if username taken
 	var existingProfile models.Profile
-	if err := database.DB.Where("name = ?", username).First(&existingProfile).Error; err == nil {
+	err := database.DB.Where("name = ?", username).First(&existingProfile).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil, err
+	}
+	if err == nil {
+		// Another registration may have committed after the UUID lookup.
+		if existingProfile.MojangUUID != nil && *existingProfile.MojangUUID == mojangUUID {
+			return as.findProxyProfile(mojangUUID)
+		}
 		// Username collision: either complete an open mbe bind window or
 		// reject (Armorial accounts have priority). Restored pre-split semantics
 		// (HA-ROADMAP §3.4.2.a): a profile with mbe=1 + unbound mojang_uuid
 		// completes its bind window; everything else is username_already_bound.
 		if existingProfile.MBE && (existingProfile.MojangUUID == nil || *existingProfile.MojangUUID == "") {
-			if err := database.DB.Model(&existingProfile).Updates(map[string]interface{}{
-				"mojang_uuid": mojangUUID,
-				"mbe":         false,
-			}).Error; err != nil {
+			var existingAccount models.Account
+			if err := database.DB.First(&existingAccount, existingProfile.AccountID).Error; err != nil {
 				return nil, nil, err
 			}
-			var existingAccount models.Account
-			database.DB.Where("id = ?", existingProfile.AccountID).First(&existingAccount)
+			bind := database.DB.Model(&existingProfile).
+				Where("mbe = ? AND (mojang_uuid IS NULL OR mojang_uuid = '')", true).
+				Updates(map[string]interface{}{"mojang_uuid": mojangUUID, "mbe": false})
+			if bind.Error != nil || bind.RowsAffected == 0 {
+				if account, profile, err := as.findProxyProfile(mojangUUID); err == nil {
+					return account, profile, nil
+				}
+				if bind.Error != nil {
+					return nil, nil, bind.Error
+				}
+				return nil, nil, ErrUsernameAlreadyBound
+			}
 			database.DB.Model(&existingAccount).Update("last_sign_at", time.Now())
 			CancelMBETimeout(existingProfile.ID)
 			log.Printf("[YGG-SVC] action=proxy_register_mbe_bind profile=%s account=%d mojang_uuid=%s result=success", existingProfile.ID, existingAccount.ID, mojangUUID)
@@ -270,10 +275,30 @@ func (as *AuthService) ProxyRegister(username, password, mojangUUID string) (*mo
 		return nil
 	})
 
-	if err == nil {
-		NewSkinSyncService().RequestSkinSync(profile.ID, "proxy_register")
+	if err != nil {
+		// The unique Mojang UUID index arbitrates simultaneous first joins and
+		// token exchanges. A losing request can use the committed profile.
+		if account, profile, lookupErr := as.findProxyProfile(mojangUUID); lookupErr == nil {
+			return account, profile, nil
+		}
+		return nil, nil, err
 	}
-	return &account, &profile, err
+	NewSkinSyncService().RequestSkinSync(profile.ID, "proxy_register")
+	return &account, &profile, nil
+}
+
+func (as *AuthService) findProxyProfile(mojangUUID string) (*models.Account, *models.Profile, error) {
+	var profile models.Profile
+	if err := database.DB.Where("mojang_uuid = ?", mojangUUID).First(&profile).Error; err != nil {
+		return nil, nil, err
+	}
+	var account models.Account
+	if err := database.DB.First(&account, profile.AccountID).Error; err != nil {
+		// A missing account for an existing profile is not an unbound UUID.
+		return nil, nil, fmt.Errorf("cannot load account for bound Mojang profile: %v", err)
+	}
+	NewSkinSyncService().RequestSkinSync(profile.ID, "proxy_register")
+	return &account, &profile, nil
 }
 
 func (as *AuthService) getCachedUsername(coreUserID string) string {

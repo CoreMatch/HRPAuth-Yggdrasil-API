@@ -176,17 +176,21 @@ func TestMicrosoftExchangeAbsorbsNewIdentity(t *testing.T) {
 	}
 }
 
-func TestMicrosoftExchangeReturnsExistingBoundAccount(t *testing.T) {
+func TestMicrosoftExchangeSelectsExistingBoundProfile(t *testing.T) {
 	newMCMock(t, http.StatusOK, `{"id":"`+genuineUUID+`","name":"BoundPlayer"}`)
 	r := setupMicrosoftEnv(t)
 
-	// Seed an already-bound, claimed account with a default profile.
+	// The verified identity is linked to a non-default profile.
 	account := models.Account{CBH: true}
 	if err := database.DB.Create(&account).Error; err != nil {
 		t.Fatalf("seed account: %v", err)
 	}
+	defaultProfile := models.Profile{ID: "pdefault", AccountID: account.ID, Name: "DefaultPlayer", Model: "default", IsDefault: "yes"}
+	if err := database.DB.Create(&defaultProfile).Error; err != nil {
+		t.Fatalf("seed default profile: %v", err)
+	}
 	boundUUID := genuineUUID
-	profile := models.Profile{ID: "pbound", AccountID: account.ID, Name: "BoundPlayer", Model: "default", MojangUUID: &boundUUID, IsDefault: "yes"}
+	profile := models.Profile{ID: "pbound", AccountID: account.ID, Name: "BoundPlayer", Model: "default", MojangUUID: &boundUUID, IsDefault: "no"}
 	if err := database.DB.Create(&profile).Error; err != nil {
 		t.Fatalf("seed profile: %v", err)
 	}
@@ -196,11 +200,18 @@ func TestMicrosoftExchangeReturnsExistingBoundAccount(t *testing.T) {
 		t.Fatalf("status = %d, want 200 (body=%s)", w.Code, w.Body.String())
 	}
 	var resp struct {
-		ClaimRequired bool `json:"claimRequired"`
+		ClaimRequired   bool `json:"claimRequired"`
+		SelectedProfile struct {
+			ID string `json:"id"`
+		} `json:"selectedProfile"`
 	}
 	json.Unmarshal(w.Body.Bytes(), &resp)
 	if resp.ClaimRequired {
 		t.Fatal("claimed bound account must have claimRequired=false")
+	}
+
+	if resp.SelectedProfile.ID != profile.ID {
+		t.Fatalf("selected profile = %q, want %q", resp.SelectedProfile.ID, profile.ID)
 	}
 
 	// No second profile was created for the same uuid.

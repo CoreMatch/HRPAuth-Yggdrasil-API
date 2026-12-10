@@ -115,7 +115,7 @@ func (mc *MicrosoftController) Exchange(c *gin.Context) {
 		}
 	}
 	if !resolved {
-		absorbed, _, perr := mc.authService.ProxyRegister(profile.Name, utils.GenerateAccessToken(), profile.ID)
+		absorbed, absorbedProfile, perr := mc.authService.ProxyRegister(profile.Name, utils.GenerateAccessToken(), profile.ID)
 		if perr != nil {
 			if errors.Is(perr, services.ErrUsernameAlreadyBound) {
 				log.Printf("[YGG-BIZ] request_id=%s action=microsoft_exchange name=%s result=username_already_bound status=%d", c.GetString("request_id"), profile.Name, http.StatusConflict)
@@ -127,6 +127,7 @@ func (mc *MicrosoftController) Exchange(c *gin.Context) {
 			return
 		}
 		account = *absorbed
+		boundProfile = *absorbedProfile
 	}
 
 	mc.authService.RecordLoginAttempt(rateKey, true)
@@ -135,7 +136,7 @@ func (mc *MicrosoftController) Exchange(c *gin.Context) {
 	// Best-effort skin sync retry, same as password authenticate.
 	mc.skinSyncRetryOnLogin(account.ID)
 
-	accessToken, clientToken, selected, profiles, err := mc.issueSession(account.ID, req.ClientToken)
+	accessToken, clientToken, selected, profiles, err := mc.issueSession(account.ID, boundProfile.ID, req.ClientToken)
 	if err != nil {
 		log.Printf("[YGG-BIZ] request_id=%s action=microsoft_exchange account=%d result=create_token_failed status=%d", c.GetString("request_id"), account.ID, http.StatusForbidden)
 		sendYggdrasilError(c, "ForbiddenOperationException", "Failed to create session. Please try again.", http.StatusForbidden)
@@ -154,41 +155,36 @@ func (mc *MicrosoftController) Exchange(c *gin.Context) {
 	})
 }
 
-// issueSession creates (or reuses) a Yggdrasil token for the account, mirroring
-// the Authenticate flow. Returns the access/client tokens, the selected profile
-// and the full profile list.
-func (mc *MicrosoftController) issueSession(accountID int, clientToken string) (string, string, services.ProfileInfo, []services.ProfileInfo, error) {
+// issueSession selects the profile bound to the verified Mojang identity.
+func (mc *MicrosoftController) issueSession(accountID int, profileID, clientToken string) (string, string, services.ProfileInfo, []services.ProfileInfo, error) {
 	profiles := mc.authService.GetUserProfiles(accountID)
-	if len(profiles) == 0 {
-		return "", "", services.ProfileInfo{}, nil, errors.New("account has no profiles")
-	}
-	if clientToken == "" {
-		clientToken = utils.GenerateClientToken()
-	}
-	accessToken := utils.GenerateAccessToken()
-	selected := profiles[0]
+	var selected services.ProfileInfo
 	for _, p := range profiles {
-		if p.IsDefault {
+		if p.ID == profileID {
 			selected = p
 			break
 		}
 	}
+	if selected.ID == "" {
+		return "", "", services.ProfileInfo{}, nil, errors.New("Mojang-bound profile is missing")
+	}
+	if clientToken == "" {
+		clientToken = utils.GenerateClientToken()
+	}
 	expiresInDays := config.AppConfig.Yggdrasil.Security.TokenExpiryDays
-
-	if existing := mc.authService.GetValidTokenByClientToken(accountID, clientToken); existing != nil {
-		for _, p := range profiles {
-			if p.ID == existing.SelectedProfileID {
-				selected = p
-				break
-			}
-		}
-		accessToken = existing.AccessToken
+	existing := mc.authService.GetValidTokenByClientToken(accountID, clientToken)
+	if existing != nil && existing.SelectedProfileID == profileID {
 		mc.authService.RefreshTokenExpiry(existing.AccessToken, expiresInDays)
-	} else {
-		mc.authService.MarkOtherClientTokensTemporarilyInvalid(accountID, clientToken)
-		if !mc.authService.CreateToken(accessToken, clientToken, accountID, selected.ID, expiresInDays) {
-			return "", "", services.ProfileInfo{}, nil, errors.New("failed to create token")
-		}
+		return existing.AccessToken, clientToken, selected, profiles, nil
+	}
+
+	mc.authService.MarkOtherClientTokensTemporarilyInvalid(accountID, clientToken)
+	accessToken := utils.GenerateAccessToken()
+	if !mc.authService.CreateToken(accessToken, clientToken, accountID, profileID, expiresInDays) {
+		return "", "", services.ProfileInfo{}, nil, errors.New("failed to create token")
+	}
+	if existing != nil {
+		mc.authService.InvalidateToken(existing.AccessToken)
 	}
 	return accessToken, clientToken, selected, profiles, nil
 }

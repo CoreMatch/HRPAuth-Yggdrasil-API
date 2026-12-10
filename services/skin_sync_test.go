@@ -137,13 +137,13 @@ func startFakeMojang(t *testing.T, texturesValue string, status int) (*httptest.
 	return ts, &hits
 }
 
-func reloadAccount(t *testing.T, id int) models.Account {
+func reloadProfile(t *testing.T, id string) models.Profile {
 	t.Helper()
-	var account models.Account
-	if err := database.DB.First(&account, id).Error; err != nil {
-		t.Fatalf("reload account: %v", err)
+	var profile models.Profile
+	if err := database.DB.First(&profile, "id = ?", id).Error; err != nil {
+		t.Fatalf("reload profile: %v", err)
 	}
-	return account
+	return profile
 }
 
 // TestSkinSyncAppliesOfficialSkin covers the happy path end to end: the
@@ -166,11 +166,11 @@ func TestSkinSyncAppliesOfficialSkin(t *testing.T) {
 	sessionServer, sessionHits := startFakeMojang(t,
 		texturesPropertyValue(t, textureServer.URL+"/texture/"+officialHash, "slim"), http.StatusOK)
 
-	account := seedProxyAccount(t, "steve", testSkinUUID)
+	seedProxyAccount(t, "steve", testSkinUUID)
 	ss := NewSkinSyncService()
 	ss.sessionserverBase = sessionServer.URL
 
-	if got := ss.RunSync(account.ID, "test"); got != SkinSyncResultSynced {
+	if got := ss.RunSync("psteve", "test"); got != SkinSyncResultSynced {
 		t.Fatalf("result = %s, want %s", got, SkinSyncResultSynced)
 	}
 
@@ -195,7 +195,7 @@ func TestSkinSyncAppliesOfficialSkin(t *testing.T) {
 	}
 
 	// The mark pins the official hash, not the re-encoded local hash.
-	reloaded := reloadAccount(t, account.ID)
+	reloaded := reloadProfile(t, "psteve")
 	wantMark := testSkinUUID + ":" + officialHash
 	if reloaded.SkinSyncMark == nil || *reloaded.SkinSyncMark != wantMark {
 		t.Fatalf("mark = %v, want %q", reloaded.SkinSyncMark, wantMark)
@@ -203,7 +203,7 @@ func TestSkinSyncAppliesOfficialSkin(t *testing.T) {
 
 	// Repeat bind / repeat run is idempotent: no new upstream calls, the
 	// mark short-circuits before sessionserver.
-	if got := ss.RunSync(account.ID, "test_repeat"); got != SkinSyncResultUpToDate {
+	if got := ss.RunSync("psteve", "test_repeat"); got != SkinSyncResultUpToDate {
 		t.Fatalf("repeat result = %s, want %s", got, SkinSyncResultUpToDate)
 	}
 	if atomic.LoadInt32(sessionHits) != 1 {
@@ -219,16 +219,16 @@ func TestSkinSyncAppliesOfficialSkin(t *testing.T) {
 // caller never sees an error).
 func TestSkinSyncUpstreamUnreachableDoesNotBlock(t *testing.T) {
 	setupSkinSyncEnv(t)
-	account := seedProxyAccount(t, "steve", testSkinUUID)
+	seedProxyAccount(t, "steve", testSkinUUID)
 
 	ss := NewSkinSyncService()
 	ss.sessionserverBase = "http://127.0.0.1:1" // closed port
 
-	if got := ss.RunSync(account.ID, "test"); got != SkinSyncResultUpstreamUnreachable {
+	if got := ss.RunSync("psteve", "test"); got != SkinSyncResultUpstreamUnreachable {
 		t.Fatalf("result = %s, want %s", got, SkinSyncResultUpstreamUnreachable)
 	}
 
-	reloaded := reloadAccount(t, account.ID)
+	reloaded := reloadProfile(t, "psteve")
 	if reloaded.SkinSyncMark != nil {
 		t.Fatalf("mark must stay empty after a failed sync, got %q", *reloaded.SkinSyncMark)
 	}
@@ -239,7 +239,7 @@ func TestSkinSyncUpstreamUnreachableDoesNotBlock(t *testing.T) {
 	if len(textures) != 0 {
 		t.Fatalf("failed sync must not create textures, got %v", textures)
 	}
-	// The bound account itself is intact.
+	// The bound profile itself is intact.
 	if reloaded.MojangUUID == nil || *reloaded.MojangUUID != testSkinUUID {
 		t.Fatalf("bind must survive a failed sync, mojang_uuid = %v", reloaded.MojangUUID)
 	}
@@ -248,13 +248,13 @@ func TestSkinSyncUpstreamUnreachableDoesNotBlock(t *testing.T) {
 // TestSkinSyncUpstreamStatusFailure: sessionserver 5xx is the same class.
 func TestSkinSyncUpstreamStatusFailure(t *testing.T) {
 	setupSkinSyncEnv(t)
-	account := seedProxyAccount(t, "steve", testSkinUUID)
+	seedProxyAccount(t, "steve", testSkinUUID)
 	sessionServer, _ := startFakeMojang(t, "", http.StatusInternalServerError)
 
 	ss := NewSkinSyncService()
 	ss.sessionserverBase = sessionServer.URL
 
-	if got := ss.RunSync(account.ID, "test"); got != SkinSyncResultUpstreamUnreachable {
+	if got := ss.RunSync("psteve", "test"); got != SkinSyncResultUpstreamUnreachable {
 		t.Fatalf("result = %s, want %s", got, SkinSyncResultUpstreamUnreachable)
 	}
 }
@@ -264,7 +264,7 @@ func TestSkinSyncUpstreamStatusFailure(t *testing.T) {
 // skin, and the mark records the "default" state.
 func TestSkinSyncNoOfficialSkinClearsLocal(t *testing.T) {
 	setupSkinSyncEnv(t)
-	account := seedProxyAccount(t, "steve", testSkinUUID)
+	seedProxyAccount(t, "steve", testSkinUUID)
 
 	ss := NewSkinSyncService()
 	// The account had a locally uploaded skin before the bind.
@@ -275,7 +275,7 @@ func TestSkinSyncNoOfficialSkinClearsLocal(t *testing.T) {
 	sessionServer, _ := startFakeMojang(t, "", http.StatusOK) // profile without textures property
 	ss.sessionserverBase = sessionServer.URL
 
-	if got := ss.RunSync(account.ID, "test"); got != SkinSyncResultNoOfficialSkin {
+	if got := ss.RunSync("psteve", "test"); got != SkinSyncResultNoOfficialSkin {
 		t.Fatalf("result = %s, want %s", got, SkinSyncResultNoOfficialSkin)
 	}
 
@@ -286,7 +286,7 @@ func TestSkinSyncNoOfficialSkinClearsLocal(t *testing.T) {
 	if _, ok := textures["SKIN"]; ok {
 		t.Fatal("local skin must be cleared when the official profile has none")
 	}
-	reloaded := reloadAccount(t, account.ID)
+	reloaded := reloadProfile(t, "psteve")
 	wantMark := testSkinUUID + ":default"
 	if reloaded.SkinSyncMark == nil || *reloaded.SkinSyncMark != wantMark {
 		t.Fatalf("mark = %v, want %q", reloaded.SkinSyncMark, wantMark)
@@ -297,8 +297,8 @@ func TestSkinSyncNoOfficialSkinClearsLocal(t *testing.T) {
 // nor a manual run touches the profile textures.
 func TestSkinSyncDisabledNotOverwritten(t *testing.T) {
 	setupSkinSyncEnv(t)
-	account := seedProxyAccount(t, "steve", testSkinUUID)
-	if err := database.DB.Model(&models.Account{}).Where("id = ?", account.ID).Update("skin_sync", false).Error; err != nil {
+	seedProxyAccount(t, "steve", testSkinUUID)
+	if err := database.DB.Model(&models.Profile{}).Where("id = ?", "psteve").Update("skin_sync", false).Error; err != nil {
 		t.Fatalf("disable toggle: %v", err)
 	}
 	ss := NewSkinSyncService()
@@ -307,25 +307,25 @@ func TestSkinSyncDisabledNotOverwritten(t *testing.T) {
 		t.Fatalf("seed local skin: %v", err)
 	}
 
-	if got := ss.RunSync(account.ID, "test"); got != SkinSyncResultDisabled {
+	if got := ss.RunSync("psteve", "test"); got != SkinSyncResultDisabled {
 		t.Fatalf("result = %s, want %s", got, SkinSyncResultDisabled)
 	}
 	textures, _ := ss.textureSvc.GetTextures("psteve")
 	if _, ok := textures["SKIN"]; !ok {
-		t.Fatal("disabled account's skin must not be touched")
+		t.Fatal("disabled profile's skin must not be touched")
 	}
 
-	// RequestSkinSync does not even dispatch for a disabled account.
+	// RequestSkinSync does not even dispatch for a disabled profile.
 	var dispatched int32
-	t.Cleanup(OverrideSkinSyncDispatchForTest(func(int, string, func()) { atomic.AddInt32(&dispatched, 1) }))
-	ss.RequestSkinSync(account.ID, "test")
+	t.Cleanup(OverrideSkinSyncDispatchForTest(func(string, string, func()) { atomic.AddInt32(&dispatched, 1) }))
+	ss.RequestSkinSync("psteve", "test")
 	if atomic.LoadInt32(&dispatched) != 0 {
-		t.Fatal("disabled account must not dispatch a sync")
+		t.Fatal("disabled profile must not dispatch a sync")
 	}
 }
 
 // TestBindEntryPointsTriggerSkinSync asserts that every implemented bind
-// completion schedules a sync for the right account: proxy-register (new
+// completion schedules a sync for the right profile: proxy-register (new
 // creation, idempotent return, mbe-window hit), /register with a
 // mojang_uuid, claim and force-bind. The future client direct-bind
 // endpoint (SamuelClient ADR-0007) must call the same hook when it lands.
@@ -334,9 +334,9 @@ func TestBindEntryPointsTriggerSkinSync(t *testing.T) {
 
 	var mu sync.Mutex
 	var calls []string
-	t.Cleanup(OverrideSkinSyncDispatchForTest(func(accountID int, trigger string, _ func()) {
+	t.Cleanup(OverrideSkinSyncDispatchForTest(func(profileID string, trigger string, _ func()) {
 		mu.Lock()
-		calls = append(calls, fmt.Sprintf("%d:%s", accountID, trigger))
+		calls = append(calls, fmt.Sprintf("%s:%s", profileID, trigger))
 		mu.Unlock()
 	}))
 	expectCall := func(want string) {
@@ -352,25 +352,26 @@ func TestBindEntryPointsTriggerSkinSync(t *testing.T) {
 	adminSvc := NewAdminService()
 
 	// 1. proxy-register, new proxy account.
-	acc1, _, err := as.ProxyRegister("newplayer", "pw123456", testSkinUUID)
+	_, prof1, err := as.ProxyRegister("newplayer", "pw123456", testSkinUUID)
 	if err != nil {
 		t.Fatalf("proxy register: %v", err)
 	}
-	expectCall(fmt.Sprintf("%d:proxy_register", acc1.ID))
+	expectCall(fmt.Sprintf("%s:proxy_register", prof1.ID))
 
-	// 2. proxy-register, idempotent return of the already-bound account.
-	if _, _, err := as.ProxyRegister("newplayer", "pw123456", testSkinUUID); err != nil {
+	// 2. proxy-register, idempotent return of the already-bound profile.
+	if _, prof2, err := as.ProxyRegister("newplayer", "pw123456", testSkinUUID); err != nil {
 		t.Fatalf("idempotent proxy register: %v", err)
+	} else {
+		expectCall(fmt.Sprintf("%s:proxy_register", prof2.ID))
 	}
-	expectCall(fmt.Sprintf("%d:proxy_register", acc1.ID))
 
 	// 3. proxy-register hitting an open mbe window.
-	ha := seedHAAccount(t, "mbename", "core-mbe", "$2a$10$existinghash", true)
+	seedHAAccount(t, "mbename", "core-mbe", "$2a$10$existinghash", true)
 	const uuid2 = "0000000000000000000000000000abcd"
 	if _, _, err := as.ProxyRegister("mbename", "incoming-pw", uuid2); err != nil {
 		t.Fatalf("mbe bind: %v", err)
 	}
-	expectCall(fmt.Sprintf("%d:proxy_register_mbe_bind", ha.ID))
+	expectCall("pmbename:proxy_register_mbe_bind")
 
 	// 4. /register with a mojang_uuid (fake core verifies credentials). The
 	// AuthService must be constructed after the base URL swap: the core
@@ -389,63 +390,63 @@ func TestBindEntryPointsTriggerSkinSync(t *testing.T) {
 	config.AppConfig.CoreAPI.BaseURL = coreServer.URL
 	t.Cleanup(func() { config.AppConfig.CoreAPI.BaseURL = prevBase })
 	const uuid3 = "0000000000000000000000000000beef"
-	acc3, _, err := NewAuthService().RegisterGameAccount("reguser", "pw123456", uuid3)
+	_, prof3, err := NewAuthService().RegisterGameAccount("reguser", "pw123456", uuid3)
 	if err != nil {
 		t.Fatalf("register with mojang_uuid: %v", err)
 	}
-	expectCall(fmt.Sprintf("%d:register", acc3.ID))
+	expectCall(fmt.Sprintf("%s:register", prof3.ID))
 
 	// 5. claim of a bound proxy account.
 	src := seedProxyAccount(t, "claimme", "00000000000000000000000000001234")
 	if err := adminSvc.ClaimProxyAccount(src.ID, "core-claim"); err != nil {
 		t.Fatalf("claim: %v", err)
 	}
-	expectCall(fmt.Sprintf("%d:claim_user", src.ID))
+	expectCall("pclaimme:claim_user")
 
-	// 6. force-bind moves the uuid to the target account, which gets the sync.
+	// 6. force-bind moves the uuid to the target profile, which gets the sync.
 	fbSource := seedProxyAccount(t, "fbname", "00000000000000000000000000005678")
-	targetID, err := adminSvc.ForceBindTransfer(fbSource.ID, "core-target", "00000000000000000000000000005678")
+	_, boundProfileID, err := adminSvc.ForceBindTransfer(fbSource.ID, "core-target", "00000000000000000000000000005678")
 	if err != nil {
 		t.Fatalf("force bind: %v", err)
 	}
-	expectCall(fmt.Sprintf("%d:force_bind", targetID))
+	expectCall(fmt.Sprintf("%s:force_bind", boundProfileID))
 }
 
 // TestRequestSkinSyncSkipsWhenMarkCovers: the cheap pre-check avoids any
 // dispatch once the mark shows the bound uuid is already mirrored.
 func TestRequestSkinSyncSkipsWhenMarkCovers(t *testing.T) {
 	setupSkinSyncEnv(t)
-	account := seedProxyAccount(t, "steve", testSkinUUID)
+	seedProxyAccount(t, "steve", testSkinUUID)
 	mark := testSkinUUID + ":" + strings.Repeat("ab", 32)
-	if err := database.DB.Model(&models.Account{}).Where("id = ?", account.ID).Update("skin_sync_mark", mark).Error; err != nil {
+	if err := database.DB.Model(&models.Profile{}).Where("id = ?", "psteve").Update("skin_sync_mark", mark).Error; err != nil {
 		t.Fatalf("set mark: %v", err)
 	}
 
 	var dispatched int32
-	t.Cleanup(OverrideSkinSyncDispatchForTest(func(int, string, func()) { atomic.AddInt32(&dispatched, 1) }))
-	NewSkinSyncService().RequestSkinSync(account.ID, "test")
+	t.Cleanup(OverrideSkinSyncDispatchForTest(func(string, string, func()) { atomic.AddInt32(&dispatched, 1) }))
+	NewSkinSyncService().RequestSkinSync("psteve", "test")
 	if atomic.LoadInt32(&dispatched) != 0 {
 		t.Fatal("covered mark must not dispatch")
 	}
 }
 
-// TestSkinSyncToggleEndpoints covers the account-level switch: disable
+// TestSkinSyncToggleEndpoints covers the profile-level switch: disable
 // clears the mark (so re-enable resyncs) and stops coverage; enable
-// schedules a sync for a bound account.
+// schedules a sync for a bound profile.
 func TestSkinSyncToggleEndpoints(t *testing.T) {
 	setupSkinSyncEnv(t)
 
 	var mu sync.Mutex
 	var calls []string
-	t.Cleanup(OverrideSkinSyncDispatchForTest(func(accountID int, trigger string, _ func()) {
+	t.Cleanup(OverrideSkinSyncDispatchForTest(func(profileID string, trigger string, _ func()) {
 		mu.Lock()
-		calls = append(calls, fmt.Sprintf("%d:%s", accountID, trigger))
+		calls = append(calls, fmt.Sprintf("%s:%s", profileID, trigger))
 		mu.Unlock()
 	}))
 
 	account := seedProxyAccount(t, "steve", testSkinUUID)
 	mark := testSkinUUID + ":" + strings.Repeat("ab", 32)
-	if err := database.DB.Model(&models.Account{}).Where("id = ?", account.ID).Update("skin_sync_mark", mark).Error; err != nil {
+	if err := database.DB.Model(&models.Profile{}).Where("id = ?", "psteve").Update("skin_sync_mark", mark).Error; err != nil {
 		t.Fatalf("set mark: %v", err)
 	}
 	// A valid local Yggdrasil token for ResolveAccount.
@@ -469,27 +470,27 @@ func TestSkinSyncToggleEndpoints(t *testing.T) {
 
 	ps := NewPlayerService()
 
-	info, err := ps.DisableSkinSync("tok-skin-sync")
+	info, err := ps.DisableSkinSync("tok-skin-sync", "")
 	if err != nil {
 		t.Fatalf("disable: %v", err)
 	}
 	if info.SkinSync {
 		t.Fatal("skin_sync must be false after disable")
 	}
-	reloaded := reloadAccount(t, account.ID)
+	reloaded := reloadProfile(t, "psteve")
 	if reloaded.SkinSyncMark != nil {
 		t.Fatalf("disable must clear the mark, got %q", *reloaded.SkinSyncMark)
 	}
 	// While disabled, a bind-time request does not dispatch.
 	ps2 := NewSkinSyncService()
-	ps2.RequestSkinSync(account.ID, "test_while_disabled")
+	ps2.RequestSkinSync("psteve", "test_while_disabled")
 	mu.Lock()
 	if len(calls) != 0 {
-		t.Fatalf("disabled account dispatched %v", calls)
+		t.Fatalf("disabled profile dispatched %v", calls)
 	}
 	mu.Unlock()
 
-	info, err = ps.EnableSkinSync("tok-skin-sync")
+	info, err = ps.EnableSkinSync("tok-skin-sync", "")
 	if err != nil {
 		t.Fatalf("enable: %v", err)
 	}
@@ -498,7 +499,7 @@ func TestSkinSyncToggleEndpoints(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	want := fmt.Sprintf("%d:manual_enable", account.ID)
+	want := "psteve:manual_enable"
 	if len(calls) != 1 || calls[0] != want {
 		t.Fatalf("enable dispatch = %v, want [%s]", calls, want)
 	}
@@ -515,19 +516,19 @@ func TestLoginRetryNeeded(t *testing.T) {
 
 	cases := []struct {
 		name    string
-		account models.Account
+		profile models.Profile
 		want    bool
 	}{
-		{name: "unbound", account: models.Account{SkinSync: true}, want: false},
-		{name: "disabled", account: models.Account{SkinSync: false, MojangUUID: &uuid}, want: false},
-		{name: "never synced", account: models.Account{SkinSync: true, MojangUUID: &uuid}, want: true},
-		{name: "covered", account: models.Account{SkinSync: true, MojangUUID: &uuid, SkinSyncMark: &covered}, want: false},
-		{name: "default mark covers", account: models.Account{SkinSync: true, MojangUUID: &uuid, SkinSyncMark: &other}, want: false},
-		{name: "stale uuid in mark", account: models.Account{SkinSync: true, MojangUUID: &uuid, SkinSyncMark: &stale}, want: true},
+		{name: "unbound", profile: models.Profile{SkinSync: true}, want: false},
+		{name: "disabled", profile: models.Profile{SkinSync: false, MojangUUID: &uuid}, want: false},
+		{name: "never synced", profile: models.Profile{SkinSync: true, MojangUUID: &uuid}, want: true},
+		{name: "covered", profile: models.Profile{SkinSync: true, MojangUUID: &uuid, SkinSyncMark: &covered}, want: false},
+		{name: "default mark covers", profile: models.Profile{SkinSync: true, MojangUUID: &uuid, SkinSyncMark: &other}, want: false},
+		{name: "stale uuid in mark", profile: models.Profile{SkinSync: true, MojangUUID: &uuid, SkinSyncMark: &stale}, want: true},
 	}
 	ss := NewSkinSyncService()
 	for _, tc := range cases {
-		if got := ss.LoginRetryNeeded(&tc.account); got != tc.want {
+		if got := ss.LoginRetryNeeded(&tc.profile); got != tc.want {
 			t.Errorf("%s: LoginRetryNeeded = %t, want %t", tc.name, got, tc.want)
 		}
 	}
@@ -547,14 +548,14 @@ func TestSkinSyncInvalidTexture(t *testing.T) {
 	sessionServer, _ := startFakeMojang(t,
 		texturesPropertyValue(t, textureServer.URL+"/texture/"+officialHash, ""), http.StatusOK)
 
-	account := seedProxyAccount(t, "steve", testSkinUUID)
+	seedProxyAccount(t, "steve", testSkinUUID)
 	ss := NewSkinSyncService()
 	ss.sessionserverBase = sessionServer.URL
 
-	if got := ss.RunSync(account.ID, "test"); got != SkinSyncResultTextureInvalid {
+	if got := ss.RunSync("psteve", "test"); got != SkinSyncResultTextureInvalid {
 		t.Fatalf("result = %s, want %s", got, SkinSyncResultTextureInvalid)
 	}
-	reloaded := reloadAccount(t, account.ID)
+	reloaded := reloadProfile(t, "psteve")
 	if reloaded.SkinSyncMark != nil {
 		t.Fatal("invalid texture must not set the mark")
 	}

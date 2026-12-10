@@ -57,16 +57,18 @@ func NewProfileKeyService() *ProfileKeyService {
 	return &ProfileKeyService{}
 }
 
-func (ps *ProfileKeyService) IssueOrRotate(accountID int, forceRotate bool) (*IssuedProfileKey, error) {
-	if accountID == 0 {
-		return nil, fmt.Errorf("account id required")
+// IssueOrRotate issues (or rotates) the chat-signing key pair bound to a
+// single profile (Model B: profile_keys is keyed by profiles.id).
+func (ps *ProfileKeyService) IssueOrRotate(profileID string, forceRotate bool) (*IssuedProfileKey, error) {
+	if profileID == "" {
+		return nil, fmt.Errorf("profile id required")
 	}
 
 	now := time.Now()
 
 	if !forceRotate {
 		var existing models.ProfileKey
-		err := database.DB.Where("account_id = ?", accountID).First(&existing).Error
+		err := database.DB.Where("profile_id = ?", profileID).First(&existing).Error
 		if err == nil {
 			if existing.ExpiresAt.After(now.Add(profileKeyRefresh)) {
 				return &IssuedProfileKey{
@@ -85,7 +87,7 @@ func (ps *ProfileKeyService) IssueOrRotate(accountID int, forceRotate bool) (*Is
 		return nil, err
 	}
 
-	if err := ps.persist(accountID, issued); err != nil {
+	if err := ps.persist(profileID, issued); err != nil {
 		return nil, err
 	}
 	return issued, nil
@@ -149,9 +151,9 @@ func (ps *ProfileKeyService) signPublicKey(expiresAt time.Time, publicKeyPEM []b
 	return base64.StdEncoding.EncodeToString(signature), nil
 }
 
-func (ps *ProfileKeyService) persist(accountID int, issued *IssuedProfileKey) error {
+func (ps *ProfileKeyService) persist(profileID string, issued *IssuedProfileKey) error {
 	row := models.ProfileKey{
-		AccountID:          accountID,
+		ProfileID:          profileID,
 		PublicKey:          issued.PublicKey,
 		PrivateKey:         issued.PrivateKey,
 		PublicKeySignature: issued.PublicKeySignature,
@@ -159,15 +161,15 @@ func (ps *ProfileKeyService) persist(accountID int, issued *IssuedProfileKey) er
 		RefreshedAfter:     issued.RefreshedAfter,
 	}
 
-	err := database.DB.Where("account_id = ?", accountID).
+	err := database.DB.Where("profile_id = ?", profileID).
 		Assign(row).
-		FirstOrCreate(&models.ProfileKey{AccountID: accountID}).Error
+		FirstOrCreate(&models.ProfileKey{ProfileID: profileID}).Error
 	if err != nil {
 		return fmt.Errorf("failed to persist profile key: %v", err)
 	}
 
 	return database.DB.Model(&models.ProfileKey{}).
-		Where("account_id = ?", accountID).
+		Where("profile_id = ?", profileID).
 		Updates(map[string]interface{}{
 			"public_key":           issued.PublicKey,
 			"private_key":          issued.PrivateKey,

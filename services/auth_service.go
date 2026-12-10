@@ -68,8 +68,8 @@ func (as *AuthService) VerifyCredentials(identifier, password string) (*UserInfo
 					// Proxy account doesn't have email/UUID until claimed?
 					// Use a generated internal UUID for proxy users
 					proxyUUID := "proxy-" + strconv.Itoa(account.ID)
-					if account.MojangUUID != nil {
-						proxyUUID = *account.MojangUUID
+					if profile.MojangUUID != nil {
+						proxyUUID = *profile.MojangUUID
 					}
 					return &UserInfo{
 						UUID:      proxyUUID,
@@ -131,9 +131,9 @@ func (as *AuthService) RegisterGameAccount(identifier, password, mojangUUID stri
 			return nil, nil, fmt.Errorf("invalid mojang_uuid format")
 		}
 
-		var existingAccount models.Account
-		if err := database.DB.Where("mojang_uuid = ?", mojangUUID).First(&existingAccount).Error; err == nil {
-			return nil, nil, fmt.Errorf("mojang_uuid already bound to another account")
+		var existingProfile models.Profile
+		if err := database.DB.Where("mojang_uuid = ?", mojangUUID).First(&existingProfile).Error; err == nil {
+			return nil, nil, fmt.Errorf("mojang_uuid already bound to another profile")
 		}
 		mUUIDPtr = &mojangUUID
 	}
@@ -149,7 +149,6 @@ func (as *AuthService) RegisterGameAccount(identifier, password, mojangUUID stri
 	err = database.DB.Transaction(func(tx *gorm.DB) error {
 		account = models.Account{
 			CoreUserID: ptrString(user.UUID),
-			MojangUUID: mUUIDPtr,
 			// RegisterAt maps to created_at; set it explicitly, otherwise
 			// gorm sends the zero time and MySQL strict mode rejects the
 			// insert (Error 1292).
@@ -160,10 +159,13 @@ func (as *AuthService) RegisterGameAccount(identifier, password, mojangUUID stri
 		}
 
 		profile = models.Profile{
-			ID:        utils.GenerateUnsignedUUID(),
-			AccountID: account.ID,
-			Name:      user.Username, // Inherit username from Core service
-			Model:     "default",
+			ID:         utils.GenerateUnsignedUUID(),
+			AccountID:  account.ID,
+			Name:       user.Username, // Inherit username from Core service
+			Model:      "default",
+			MojangUUID: mUUIDPtr,
+			SkinSync:   true,
+			IsDefault:  "yes",
 		}
 		if err := tx.Create(&profile).Error; err != nil {
 			return err
@@ -176,7 +178,7 @@ func (as *AuthService) RegisterGameAccount(identifier, password, mojangUUID stri
 	}
 
 	if mUUIDPtr != nil {
-		NewSkinSyncService().RequestSkinSync(account.ID, "register")
+		NewSkinSyncService().RequestSkinSync(profile.ID, "register")
 	}
 	return &account, &profile, nil
 }
@@ -187,16 +189,18 @@ func (as *AuthService) ProxyRegister(username, password, mojangUUID string) (*mo
 		return nil, nil, ErrInvalidMojangUUID
 	}
 
-	var account models.Account
-	err := database.DB.Where("mojang_uuid = ?", mojangUUID).First(&account).Error
+	// Model B: the premium identity lives on the profile, so the
+	// already-bound lookup goes profiles.mojang_uuid -> account.
+	var boundProfile models.Profile
+	err := database.DB.Where("mojang_uuid = ?", mojangUUID).First(&boundProfile).Error
 	if err == nil {
 		// Idempotent: return existing
-		var profile models.Profile
-		database.DB.Where("account_id = ?", account.ID).First(&profile)
+		var account models.Account
+		database.DB.Where("id = ?", boundProfile.AccountID).First(&account)
 		// A repeated proxy registration of an already-bound player is the
 		// natural retry point for a skin sync that failed the first time.
-		NewSkinSyncService().RequestSkinSync(account.ID, "proxy_register")
-		return &account, &profile, nil
+		NewSkinSyncService().RequestSkinSync(boundProfile.ID, "proxy_register")
+		return &account, &boundProfile, nil
 	}
 
 	// Check if username taken
@@ -204,26 +208,26 @@ func (as *AuthService) ProxyRegister(username, password, mojangUUID string) (*mo
 	if err := database.DB.Where("name = ?", username).First(&existingProfile).Error; err == nil {
 		// Username collision: either complete an open mbe bind window or
 		// reject (Armorial accounts have priority). Restored pre-split semantics
-		// (HA-ROADMAP §3.4.2.a): mbe=1 + unbound account binds the incoming
-		// mojang_uuid; everything else is username_already_bound.
-		var existingAccount models.Account
-		if err := database.DB.First(&existingAccount, existingProfile.AccountID).Error; err == nil &&
-			existingAccount.MBE && (existingAccount.MojangUUID == nil || *existingAccount.MojangUUID == "") {
-			if err := database.DB.Model(&existingAccount).Updates(map[string]interface{}{
-				"mojang_uuid":  mojangUUID,
-				"last_sign_at": time.Now(),
-				"mbe":          false,
+		// (HA-ROADMAP §3.4.2.a): a profile with mbe=1 + unbound mojang_uuid
+		// completes its bind window; everything else is username_already_bound.
+		if existingProfile.MBE && (existingProfile.MojangUUID == nil || *existingProfile.MojangUUID == "") {
+			if err := database.DB.Model(&existingProfile).Updates(map[string]interface{}{
+				"mojang_uuid": mojangUUID,
+				"mbe":         false,
 			}).Error; err != nil {
 				return nil, nil, err
 			}
-			CancelMBETimeout(existingAccount.ID)
-			log.Printf("[YGG-SVC] action=proxy_register_mbe_bind account=%d mojang_uuid=%s result=success", existingAccount.ID, mojangUUID)
-			existingAccount.MojangUUID = &mojangUUID
-			existingAccount.MBE = false
+			var existingAccount models.Account
+			database.DB.Where("id = ?", existingProfile.AccountID).First(&existingAccount)
+			database.DB.Model(&existingAccount).Update("last_sign_at", time.Now())
+			CancelMBETimeout(existingProfile.ID)
+			log.Printf("[YGG-SVC] action=proxy_register_mbe_bind profile=%s account=%d mojang_uuid=%s result=success", existingProfile.ID, existingAccount.ID, mojangUUID)
+			existingProfile.MojangUUID = &mojangUUID
+			existingProfile.MBE = false
 			// cbh, password, core_user_id and the profile are preserved; the
 			// supplied password is discarded (the account keeps its own
 			// credentials).
-			NewSkinSyncService().RequestSkinSync(existingAccount.ID, "proxy_register_mbe_bind")
+			NewSkinSyncService().RequestSkinSync(existingProfile.ID, "proxy_register_mbe_bind")
 			return &existingAccount, &existingProfile, nil
 		}
 		return nil, nil, ErrUsernameAlreadyBound
@@ -234,10 +238,10 @@ func (as *AuthService) ProxyRegister(username, password, mojangUUID string) (*mo
 		return nil, nil, err
 	}
 
+	var account models.Account
 	var profile models.Profile
 	err = database.DB.Transaction(func(tx *gorm.DB) error {
 		account = models.Account{
-			MojangUUID: &mojangUUID,
 			Password:   hash,
 			CBH:        false, // Proxy registration
 			RegisterAt: time.Now(),
@@ -252,10 +256,13 @@ func (as *AuthService) ProxyRegister(username, password, mojangUUID string) (*mo
 		}
 
 		profile = models.Profile{
-			ID:        utils.GenerateUnsignedUUID(),
-			AccountID: account.ID,
-			Name:      username,
-			Model:     "default",
+			ID:         utils.GenerateUnsignedUUID(),
+			AccountID:  account.ID,
+			Name:       username,
+			Model:      "default",
+			MojangUUID: &mojangUUID,
+			SkinSync:   true,
+			IsDefault:  "yes",
 		}
 		if err := tx.Create(&profile).Error; err != nil {
 			return err
@@ -264,7 +271,7 @@ func (as *AuthService) ProxyRegister(username, password, mojangUUID string) (*mo
 	})
 
 	if err == nil {
-		NewSkinSyncService().RequestSkinSync(account.ID, "proxy_register")
+		NewSkinSyncService().RequestSkinSync(profile.ID, "proxy_register")
 	}
 	return &account, &profile, err
 }
@@ -302,14 +309,16 @@ func (as *AuthService) getCachedUsername(coreUserID string) string {
 }
 
 // syncProfileNameToUsername follows a core username change by renaming the
-// account's game profile (author decision D3: the lazy username pull is the
-// only rename trigger; there is no dedicated rename endpoint). When the new
-// name is already taken by another profile, the rename is skipped and the
-// old name kept — uniqueness wins over freshness, because a failed unique
-// update would otherwise surface as a raw database error on every refresh.
+// account's DEFAULT profile only (author decision D3, revised for Model B:
+// under one-account-N-profiles the extra characters are user-chosen names and
+// premium characters take their name from Mojang, so the lazy username pull
+// must never rename them). When the new name is already taken by another
+// profile, the rename is skipped and the old name kept — uniqueness wins over
+// freshness, because a failed unique update would otherwise surface as a raw
+// database error on every refresh.
 func (as *AuthService) syncProfileNameToUsername(accountID int, username string) {
-	var profile models.Profile
-	if err := database.DB.Where("account_id = ?", accountID).First(&profile).Error; err != nil {
+	profile := as.GetDefaultProfile(accountID)
+	if profile == nil {
 		return // no profile yet; nothing to rename
 	}
 	if profile.Name == username {
@@ -372,9 +381,45 @@ func (as *AuthService) CleanupInactiveBotUsers() int {
 }
 
 type ProfileInfo struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Model string `json:"model,omitempty"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Model     string `json:"model,omitempty"`
+	IsDefault bool   `json:"is_default"`
+}
+
+// GetDefaultProfile returns the account's default profile: the row marked
+// is_default='yes'; when none is marked (legacy or partial data) it falls
+// back to the system default — the first profile in natural `id` order, i.e.
+// the plain MySQL arrangement.
+func (as *AuthService) GetDefaultProfile(accountID int) *models.Profile {
+	if accountID == 0 {
+		return nil
+	}
+	var profile models.Profile
+	if err := database.DB.Where("account_id = ? AND is_default = ?", accountID, "yes").
+		First(&profile).Error; err == nil {
+		return &profile
+	}
+	if err := database.DB.Where("account_id = ?", accountID).
+		Order("id ASC").First(&profile).Error; err != nil {
+		return nil
+	}
+	return &profile
+}
+
+// ResolveActionProfile picks the profile an operation applies to: the
+// explicitly requested one when owned by the account, otherwise the default
+// profile. Returns nil when the requested id is unknown to the account.
+func (as *AuthService) ResolveActionProfile(accountID int, requestedProfileID string) *models.Profile {
+	if requestedProfileID == "" {
+		return as.GetDefaultProfile(accountID)
+	}
+	var profile models.Profile
+	if err := database.DB.Where("id = ? AND account_id = ?", requestedProfileID, accountID).
+		First(&profile).Error; err != nil {
+		return nil
+	}
+	return &profile
 }
 
 func (as *AuthService) GetUserProfiles(accountID int) []ProfileInfo {
@@ -396,8 +441,9 @@ func (as *AuthService) GetUserProfiles(accountID int) []ProfileInfo {
 	result := make([]ProfileInfo, 0, len(profiles))
 	for _, p := range profiles {
 		pi := ProfileInfo{
-			ID:   p.ID,
-			Name: p.Name,
+			ID:        p.ID,
+			Name:      p.Name,
+			IsDefault: p.IsDefault == "yes",
 		}
 		if p.Model != "" {
 			pi.Model = p.Model

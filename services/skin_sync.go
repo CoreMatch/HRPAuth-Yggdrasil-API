@@ -28,9 +28,9 @@ const (
 	SkinSyncResultSynced              = "synced"               // official skin downloaded and applied
 	SkinSyncResultUpToDate            = "up_to_date"           // mark already matches the bound uuid's official skin
 	SkinSyncResultNoOfficialSkin      = "no_official_skin"     // official profile has no custom skin; local binding cleared, client shows the default skin
-	SkinSyncResultDisabled            = "disabled"             // account turned skin_sync off
-	SkinSyncResultNotBound            = "not_bound"            // account has no mojang_uuid
-	SkinSyncResultNoProfile           = "no_profile"           // account has no profile to apply textures to
+	SkinSyncResultDisabled            = "disabled"             // profile turned skin_sync off
+	SkinSyncResultNotBound            = "not_bound"            // profile has no mojang_uuid
+	SkinSyncResultNoProfile           = "no_profile"           // profile row is gone
 	SkinSyncResultUpstreamUnreachable = "upstream_unreachable" // sessionserver/textures.minecraft.net network failure, timeout or 5xx
 	SkinSyncResultUpstreamNotFound    = "upstream_not_found"   // sessionserver answered 404/204 for the bound uuid
 	SkinSyncResultTextureInvalid      = "texture_invalid"      // downloaded payload failed texture validation
@@ -39,9 +39,9 @@ const (
 
 // skinSyncDispatch runs a sync job. Production dispatches to a goroutine so
 // a bind request never waits on Mojang; tests override it to run inline or
-// to record the requests (account ID and trigger are passed along so tests
+// to record the requests (profile ID and trigger are passed along so tests
 // can assert which bind entry point asked for a sync).
-var skinSyncDispatch = func(accountID int, trigger string, fn func()) { go fn() }
+var skinSyncDispatch = func(profileID string, trigger string, fn func()) { go fn() }
 
 // SkinSyncService mirrors the official skin of a bound Mojang account into
 // the local profile textures. The sync is best-effort by contract: it never
@@ -80,79 +80,72 @@ type mojangSkinInfo struct {
 	OfficialHash string // Mojang-side texture hash parsed from the URL, "" when unparseable
 }
 
-// ShouldSync reports whether the account participates in the official-skin
-// mirror: bound to a mojang_uuid with the per-account toggle on.
-func (ss *SkinSyncService) ShouldSync(account *models.Account) bool {
-	return account != nil && account.SkinSync &&
-		account.MojangUUID != nil && *account.MojangUUID != ""
+// ShouldSync reports whether the profile participates in the official-skin
+// mirror (Model B: the toggle and binding live on the profile).
+func (ss *SkinSyncService) ShouldSync(profile *models.Profile) bool {
+	return profile != nil && profile.SkinSync &&
+		profile.MojangUUID != nil && *profile.MojangUUID != ""
 }
 
 // LoginRetryNeeded reports whether a login should schedule a sync attempt:
-// the account wants syncing but the mark does not yet cover the bound uuid
+// the profile wants syncing but the mark does not yet cover the bound uuid
 // (never synced, or re-bound to a different uuid since the last sync).
-func (ss *SkinSyncService) LoginRetryNeeded(account *models.Account) bool {
-	if !ss.ShouldSync(account) {
+func (ss *SkinSyncService) LoginRetryNeeded(profile *models.Profile) bool {
+	if !ss.ShouldSync(profile) {
 		return false
 	}
-	return !markCoversUUID(account.SkinSyncMark, *account.MojangUUID)
+	return !markCoversUUID(profile.SkinSyncMark, *profile.MojangUUID)
 }
 
 func markCoversUUID(mark *string, uuid string) bool {
 	return mark != nil && strings.HasPrefix(*mark, uuid+":")
 }
 
-// RequestSkinSync schedules an asynchronous sync for the account unless the
+// RequestSkinSync schedules an asynchronous sync for the profile unless the
 // cheap pre-checks already rule it out (unbound, toggle off, or the mark
 // shows the bound uuid's official skin is already mirrored). It never
 // fails: scheduling problems are logged inside the job, never returned.
-func (ss *SkinSyncService) RequestSkinSync(accountID int, trigger string) {
-	var account models.Account
-	if err := database.DB.First(&account, accountID).Error; err != nil {
+func (ss *SkinSyncService) RequestSkinSync(profileID string, trigger string) {
+	var profile models.Profile
+	if err := database.DB.First(&profile, "id = ?", profileID).Error; err != nil {
 		return
 	}
-	if !ss.ShouldSync(&account) {
+	if !ss.ShouldSync(&profile) {
 		return
 	}
-	if markCoversUUID(account.SkinSyncMark, *account.MojangUUID) {
+	if markCoversUUID(profile.SkinSyncMark, *profile.MojangUUID) {
 		return
 	}
-	skinSyncDispatch(accountID, trigger, func() { ss.RunSync(accountID, trigger) })
+	skinSyncDispatch(profileID, trigger, func() { ss.RunSync(profileID, trigger) })
 }
 
 // RunSync performs one full sync attempt synchronously and logs its outcome.
 // Returns one of the SkinSyncResult* constants.
-func (ss *SkinSyncService) RunSync(accountID int, trigger string) string {
+func (ss *SkinSyncService) RunSync(profileID string, trigger string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
-	result, detail := ss.syncAccount(ctx, accountID, trigger)
-	log.Printf("[YGG-SKINSYNC] account=%d trigger=%s result=%s%s", accountID, trigger, result, detail)
+	result, detail := ss.syncProfile(ctx, profileID, trigger)
+	log.Printf("[YGG-SKINSYNC] profile=%s trigger=%s result=%s%s", profileID, trigger, result, detail)
 	return result
 }
 
-func (ss *SkinSyncService) syncAccount(ctx context.Context, accountID int, trigger string) (string, string) {
-	var account models.Account
-	if err := database.DB.First(&account, accountID).Error; err != nil {
-		return SkinSyncResultApplyFailed, fmt.Sprintf(" reason=account_lookup_failed err=%v", err)
-	}
-	if !account.SkinSync {
-		return SkinSyncResultDisabled, ""
-	}
-	if account.MojangUUID == nil || *account.MojangUUID == "" {
-		return SkinSyncResultNotBound, ""
-	}
-	uuid := *account.MojangUUID
-	if markCoversUUID(account.SkinSyncMark, uuid) {
-		return SkinSyncResultUpToDate, ""
-	}
-
-	var profiles []models.Profile
-	if err := database.DB.Where("account_id = ?", accountID).Find(&profiles).Error; err != nil {
+func (ss *SkinSyncService) syncProfile(ctx context.Context, profileID string, trigger string) (string, string) {
+	var profile models.Profile
+	if err := database.DB.First(&profile, "id = ?", profileID).Error; err != nil {
 		return SkinSyncResultApplyFailed, fmt.Sprintf(" reason=profile_lookup_failed err=%v", err)
 	}
-	if len(profiles) == 0 {
-		return SkinSyncResultNoProfile, ""
+	if !profile.SkinSync {
+		return SkinSyncResultDisabled, ""
 	}
+	if profile.MojangUUID == nil || *profile.MojangUUID == "" {
+		return SkinSyncResultNotBound, ""
+	}
+	uuid := *profile.MojangUUID
+	if markCoversUUID(profile.SkinSyncMark, uuid) {
+		return SkinSyncResultUpToDate, ""
+	}
+	profiles := []models.Profile{profile}
 
 	info, result, detail := ss.fetchOfficialSkin(ctx, uuid)
 	if result != "" {
@@ -167,11 +160,11 @@ func (ss *SkinSyncService) syncAccount(ctx context.Context, accountID int, trigg
 		if err != nil {
 			return SkinSyncResultApplyFailed, fmt.Sprintf(" reason=clear_local_skin_failed err=%v", err)
 		}
-		ss.writeMark(accountID, uuid+":default")
+		ss.writeMark(profileID, uuid+":default")
 		return SkinSyncResultNoOfficialSkin, fmt.Sprintf(" cleared_local_skin=%t", removed)
 	}
 
-	if info.OfficialHash != "" && markCoversUUIDValue(account.SkinSyncMark, uuid+":"+info.OfficialHash) {
+	if info.OfficialHash != "" && markCoversUUIDValue(profile.SkinSyncMark, uuid+":"+info.OfficialHash) {
 		return SkinSyncResultUpToDate, ""
 	}
 
@@ -196,7 +189,7 @@ func (ss *SkinSyncService) syncAccount(ctx context.Context, accountID int, trigg
 		// mark still pins what was applied.
 		mark = uuid + ":" + ss.textureSvc.CalculateHash(validated.Data)
 	}
-	ss.writeMark(accountID, mark)
+	ss.writeMark(profileID, mark)
 	return SkinSyncResultSynced, fmt.Sprintf(" uuid=%s model=%s", uuid, model)
 }
 
@@ -206,7 +199,7 @@ func markCoversUUIDValue(mark *string, want string) bool {
 
 // OverrideSkinSyncDispatchForTest swaps the dispatch function used by
 // RequestSkinSync and returns a restore function. Test-only.
-func OverrideSkinSyncDispatchForTest(fn func(accountID int, trigger string, job func())) func() {
+func OverrideSkinSyncDispatchForTest(fn func(profileID string, trigger string, job func())) func() {
 	prev := skinSyncDispatch
 	skinSyncDispatch = fn
 	return func() { skinSyncDispatch = prev }
@@ -375,10 +368,10 @@ func (ss *SkinSyncService) applySkin(profiles []models.Profile, skinData []byte,
 	return nil
 }
 
-func (ss *SkinSyncService) writeMark(accountID int, mark string) {
-	if err := database.DB.Model(&models.Account{}).
-		Where("id = ?", accountID).
+func (ss *SkinSyncService) writeMark(profileID string, mark string) {
+	if err := database.DB.Model(&models.Profile{}).
+		Where("id = ?", profileID).
 		Update("skin_sync_mark", mark).Error; err != nil {
-		log.Printf("[YGG-SKINSYNC] account=%d result=mark_write_failed err=%v", accountID, err)
+		log.Printf("[YGG-SKINSYNC] profile=%s result=mark_write_failed err=%v", profileID, err)
 	}
 }

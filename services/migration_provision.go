@@ -37,7 +37,7 @@ func (c *MigrationCoordinator) provisionLocalResources(ctx context.Context, jour
 		return migrationError("migration_commit_failed", "profile_create", accountErr)
 	}
 	if accountErr == nil {
-		if journal.AccountID == nil || uint(account.ID) != *journal.AccountID || account.CoreUserID == nil || *account.CoreUserID != journal.CoreUUID || account.Password != "" || account.SkinSync {
+		if journal.AccountID == nil || uint(account.ID) != *journal.AccountID || account.CoreUserID == nil || *account.CoreUserID != journal.CoreUUID || account.Password != "" {
 			return migrationError("migration_target_not_empty", "profile_create", errors.New("Core identity already has a non-migration game account"))
 		}
 		return c.ensureOwnedProfile(ctx, journal, request)
@@ -62,6 +62,7 @@ func (c *MigrationCoordinator) provisionLocalResources(ctx context.Context, jour
 		Name:      request.Metadata.ProfileName,
 		Model:     request.Metadata.ProfileModel,
 		CreatedAt: time.Now(),
+		IsDefault: "yes",
 	}
 	err := db.Transaction(func(tx *gorm.DB) error {
 		var conflict models.Account
@@ -82,11 +83,14 @@ func (c *MigrationCoordinator) provisionLocalResources(ctx context.Context, jour
 		if err := tx.Create(&createdAccount).Error; err != nil {
 			return err
 		}
-		if err := tx.Model(&createdAccount).Update("skin_sync", false).Error; err != nil {
-			return err
-		}
 		createdProfile.AccountID = createdAccount.ID
 		if err := tx.Create(&createdProfile).Error; err != nil {
+			return err
+		}
+		// gorm omits zero-value fields that carry a column default on insert
+		// (skin_sync defaults to 1), so the migration's disabled state must
+		// be written explicitly.
+		if err := tx.Model(&createdProfile).Update("skin_sync", false).Error; err != nil {
 			return err
 		}
 		if err := insertMigrationProperties(tx, request); err != nil {
@@ -131,6 +135,7 @@ func (c *MigrationCoordinator) ensureOwnedProfile(ctx context.Context, journal *
 			Name:      request.Metadata.ProfileName,
 			Model:     request.Metadata.ProfileModel,
 			CreatedAt: time.Now(),
+			IsDefault: "yes",
 		}
 		err := db.Transaction(func(tx *gorm.DB) error {
 			if err := ensureProfileNameAvailableTx(tx, profile.Name, ""); err != nil {
@@ -143,6 +148,12 @@ func (c *MigrationCoordinator) ensureOwnedProfile(ctx context.Context, journal *
 				return err
 			}
 			if err := tx.Create(&profile).Error; err != nil {
+				return err
+			}
+			// gorm omits zero-value fields that carry a column default on
+			// insert (skin_sync defaults to 1): the migrated profile starts
+			// with official-skin sync disabled, like the fresh-account path.
+			if err := tx.Model(&profile).Update("skin_sync", false).Error; err != nil {
 				return err
 			}
 			return insertMigrationProperties(tx, request)
@@ -160,7 +171,7 @@ func (c *MigrationCoordinator) ensureOwnedProfile(ctx context.Context, journal *
 	if profileErr != nil {
 		return migrationError("migration_commit_failed", "profile_create", profileErr)
 	}
-	if profile.AccountID != account.ID || profile.Name != request.Metadata.ProfileName || profile.Model != request.Metadata.ProfileModel {
+	if profile.AccountID != account.ID || profile.Name != request.Metadata.ProfileName || profile.Model != request.Metadata.ProfileModel || !migrationProfileUnmodified(profile) {
 		return migrationError("migration_target_not_empty", "profile_create", errors.New("journal-owned profile was modified"))
 	}
 	var profileCount int64
@@ -252,9 +263,14 @@ func verifyOwnedMigrationProperties(db *gorm.DB, request MigrationCommitRequest)
 
 func migrationAccountUnmodified(account models.Account, coreUUID string) bool {
 	// Successful authentication refreshes last_sign_at without changing migration ownership.
-	return account.CoreUserID != nil && *account.CoreUserID == coreUUID && account.Password == "" &&
-		!account.SkinSync && !account.MBE && account.CBH && account.MojangUUID == nil &&
-		account.SkinSyncMark == nil
+	return account.CoreUserID != nil && *account.CoreUserID == coreUUID && account.Password == "" && account.CBH
+}
+
+// migrationProfileUnmodified checks the Model B premium-identity columns that
+// the migration provisions in their neutral state (no binding, no open bind
+// window, skin sync disabled).
+func migrationProfileUnmodified(profile models.Profile) bool {
+	return !profile.SkinSync && !profile.MBE && profile.MojangUUID == nil && profile.SkinSyncMark == nil
 }
 
 func (c *MigrationCoordinator) compensateLocalResources(ctx context.Context, journal *models.MigrationJournal, request MigrationCommitRequest) error {
@@ -282,7 +298,7 @@ func (c *MigrationCoordinator) compensateLocalResources(ctx context.Context, jou
 			}
 		} else {
 			profileExists = true
-			if profile.Name != journal.ProfileName || profile.Model != request.Metadata.ProfileModel {
+			if profile.Name != journal.ProfileName || profile.Model != request.Metadata.ProfileModel || !migrationProfileUnmodified(profile) {
 				return fmt.Errorf("%w: journal-owned profile was modified", ErrMigrationOwnership)
 			}
 		}

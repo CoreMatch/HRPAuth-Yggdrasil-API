@@ -129,7 +129,7 @@ func TestMigrationCoordinatorRollbackFailsClosedAfterAccountMutation(t *testing.
 		t.Fatal(err)
 	}
 	markMigrationIncomplete(t)
-	if err := database.DB.Model(&models.Account{}).Where("core_user_id = ?", coordinatorCoreUUID).Update("skin_sync", true).Error; err != nil {
+	if err := database.DB.Model(&models.Profile{}).Where("account_id IN (SELECT id FROM accounts WHERE core_user_id = ?)", coordinatorCoreUUID).Update("skin_sync", true).Error; err != nil {
 		t.Fatal(err)
 	}
 	_, err := coordinator.Rollback(context.Background(), coordinatorMigrationID)

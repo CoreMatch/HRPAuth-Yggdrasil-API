@@ -21,7 +21,7 @@ func setupAdminTestDB(t *testing.T) {
 	t.Helper()
 	resetMBEPendingForTest()
 	// Bind paths now schedule skin syncs; keep them out of unrelated tests.
-	t.Cleanup(OverrideSkinSyncDispatchForTest(func(int, string, func()) {}))
+	t.Cleanup(OverrideSkinSyncDispatchForTest(func(string, string, func()) {}))
 	if config.AppConfig == nil {
 		config.AppConfig = &config.Config{}
 	}
@@ -36,12 +36,8 @@ func setupAdminTestDB(t *testing.T) {
 		`CREATE TABLE accounts (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			core_user_id varchar(32),
-			mojang_uuid varchar(32),
 			password varchar(255),
-			mbe BOOLEAN NOT NULL DEFAULT 0,
 			cbh BOOLEAN NOT NULL DEFAULT 1,
-			skin_sync BOOLEAN NOT NULL DEFAULT 1,
-			skin_sync_mark varchar(128),
 			last_sign_at datetime,
 			created_at datetime,
 			updated_at datetime
@@ -51,6 +47,11 @@ func setupAdminTestDB(t *testing.T) {
 			account_id INTEGER NOT NULL,
 			name varchar(30) NOT NULL UNIQUE,
 			model varchar(16) DEFAULT 'default',
+			mojang_uuid varchar(32) UNIQUE,
+			mbe BOOLEAN NOT NULL DEFAULT 0,
+			skin_sync BOOLEAN NOT NULL DEFAULT 1,
+			skin_sync_mark varchar(128),
+			is_default varchar(8) NOT NULL DEFAULT 'no',
 			created_at datetime,
 			updated_at datetime
 		)`,
@@ -68,7 +69,7 @@ func seedProxyAccount(t *testing.T, name, mojangUUID string) *models.Account {
 	if mojangUUID != "" {
 		uuidPtr = &mojangUUID
 	}
-	account := models.Account{MojangUUID: uuidPtr, CBH: false}
+	account := models.Account{}
 	if err := database.DB.Create(&account).Error; err != nil {
 		t.Fatalf("seed account: %v", err)
 	}
@@ -77,10 +78,18 @@ func seedProxyAccount(t *testing.T, name, mojangUUID string) *models.Account {
 	if err := database.DB.Model(&models.Account{}).Where("id = ?", account.ID).UpdateColumn("cbh", false).Error; err != nil {
 		t.Fatalf("seed cbh: %v", err)
 	}
-	profile := models.Profile{ID: "p" + name, AccountID: account.ID, Name: name, Model: "default"}
+	profile := models.Profile{
+		ID:         "p" + name,
+		AccountID:  account.ID,
+		Name:       name,
+		Model:      "default",
+		MojangUUID: uuidPtr,
+		IsDefault:  "yes",
+	}
 	if err := database.DB.Create(&profile).Error; err != nil {
 		t.Fatalf("seed profile: %v", err)
 	}
+	account.CBH = false
 	return &account
 }
 
@@ -149,8 +158,12 @@ func TestForceBindTransferMovesUUIDAndDeletesSource(t *testing.T) {
 	svc := NewAdminService()
 	source := seedProxyAccount(t, "mojangplayer", "f7c77d999f154a66a87dc4a51ef30d19")
 
-	if _, err := svc.ForceBindTransfer(source.ID, "target-core-uuid", "f7c77d999f154a66a87dc4a51ef30d19"); err != nil {
+	targetID, boundProfileID, err := svc.ForceBindTransfer(source.ID, "target-core-uuid", "f7c77d999f154a66a87dc4a51ef30d19")
+	if err != nil {
 		t.Fatalf("force bind: %v", err)
+	}
+	if targetID == 0 || boundProfileID == "" {
+		t.Fatalf("force bind returned targetID=%d boundProfileID=%q", targetID, boundProfileID)
 	}
 
 	var deleted models.Account
@@ -165,8 +178,15 @@ func TestForceBindTransferMovesUUIDAndDeletesSource(t *testing.T) {
 	if !target.CBH {
 		t.Fatal("created target account must be cbh=true")
 	}
-	if target.MojangUUID == nil || *target.MojangUUID != "f7c77d999f154a66a87dc4a51ef30d19" {
-		t.Fatalf("target mojang_uuid = %v", target.MojangUUID)
+	var bound models.Profile
+	if err := database.DB.First(&bound, "id = ?", boundProfileID).Error; err != nil {
+		t.Fatalf("bound profile missing: %v", err)
+	}
+	if bound.MojangUUID == nil || *bound.MojangUUID != "f7c77d999f154a66a87dc4a51ef30d19" {
+		t.Fatalf("profile mojang_uuid = %v", bound.MojangUUID)
+	}
+	if bound.IsDefault != "yes" {
+		t.Fatalf("provisioned target profile must be the default, got %q", bound.IsDefault)
 	}
 }
 
@@ -176,12 +196,23 @@ func TestForceBindTransferRejectsConflictingTargetUUID(t *testing.T) {
 	source := seedProxyAccount(t, "mojangplayer", "f7c77d999f154a66a87dc4a51ef30d19")
 
 	other := "0000000000000000000000000000abcd"
-	target := models.Account{CoreUserID: ptrString("target-core-uuid"), CBH: true, MojangUUID: &other}
+	target := models.Account{CoreUserID: ptrString("target-core-uuid"), CBH: true}
 	if err := database.DB.Create(&target).Error; err != nil {
 		t.Fatalf("seed target: %v", err)
 	}
+	targetProfile := models.Profile{
+		ID:         "ptarget",
+		AccountID:  target.ID,
+		Name:       "targetname",
+		Model:      "default",
+		MojangUUID: &other,
+		IsDefault:  "yes",
+	}
+	if err := database.DB.Create(&targetProfile).Error; err != nil {
+		t.Fatalf("seed target profile: %v", err)
+	}
 
-	_, err := svc.ForceBindTransfer(source.ID, "target-core-uuid", "f7c77d999f154a66a87dc4a51ef30d19")
+	_, _, err := svc.ForceBindTransfer(source.ID, "target-core-uuid", "f7c77d999f154a66a87dc4a51ef30d19")
 	if !errors.Is(err, ErrMojangUUIDAlreadyBound) {
 		t.Fatalf("err = %v, want ErrMojangUUIDAlreadyBound", err)
 	}

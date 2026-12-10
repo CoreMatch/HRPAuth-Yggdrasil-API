@@ -231,7 +231,8 @@ func (c *MigrationCoordinator) inspectMigrationResources(
 		}
 		if journal.Status == "rolled_back" || profile.Name != journal.ProfileName ||
 			(journal.AccountID != nil && uint(profile.AccountID) != *journal.AccountID) ||
-			(expectedModel != "" && profile.Model != expectedModel) {
+			(expectedModel != "" && profile.Model != expectedModel) ||
+			!migrationProfileUnmodified(profile) {
 			inconsistent = true
 		}
 	} else if journal.Status == "committed" || journal.Status == "applying" {

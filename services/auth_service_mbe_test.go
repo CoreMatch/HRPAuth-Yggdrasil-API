@@ -14,26 +14,33 @@ import (
 // restarts at 1 per test database).
 func resetMBEPendingForTest() {
 	mbePendingMu.Lock()
-	mbePending = make(map[int]time.Time)
+	mbePending = make(map[string]time.Time)
 	mbePendingMu.Unlock()
 }
 
 // seedHAAccount seeds a claimed HA-side game account (cbh=1) with local
-// credentials, mirroring a WebUI-registered player who may later open the
-// Mojang bind window.
+// credentials and one default profile, mirroring a WebUI-registered player
+// who may later open the Mojang bind window on that profile.
 func seedHAAccount(t *testing.T, name, coreUserID, passwordHash string, mbe bool) *models.Account {
 	t.Helper()
 	account := models.Account{
 		CoreUserID: &coreUserID,
 		Password:   passwordHash,
-		MBE:        mbe,
 		CBH:        true,
 		RegisterAt: time.Now(),
 	}
 	if err := database.DB.Create(&account).Error; err != nil {
 		t.Fatalf("seed account: %v", err)
 	}
-	profile := models.Profile{ID: "p" + name, AccountID: account.ID, Name: name, Model: "default"}
+	profile := models.Profile{
+		ID:         "p" + name,
+		AccountID:  account.ID,
+		Name:       name,
+		Model:      "default",
+		MBE:        mbe,
+		SkinSync:   true,
+		IsDefault:  "yes",
+	}
 	if err := database.DB.Create(&profile).Error; err != nil {
 		t.Fatalf("seed profile: %v", err)
 	}
@@ -41,14 +48,15 @@ func seedHAAccount(t *testing.T, name, coreUserID, passwordHash string, mbe bool
 }
 
 // TestProxyRegisterMBEBindCompletesWindow covers the restored pre-split
-// semantics: a colliding proxy registration against an account with mbe=1
-// binds the mojang_uuid, resets mbe, cancels the 15-minute timeout and
-// preserves cbh/password/core_user_id/profile.
+// semantics at profile level: a colliding proxy registration against a
+// profile with mbe=1 binds the mojang_uuid onto the profile, resets mbe,
+// cancels the 15-minute timeout and preserves cbh/password/core_user_id/
+// profile.
 func TestProxyRegisterMBEBindCompletesWindow(t *testing.T) {
 	setupAdminTestDB(t)
 	as := NewAuthService()
 	account := seedHAAccount(t, "alex", "core-uuid-alex", "$2a$10$existinghash", true)
-	RegisterMBETimeout(account.ID)
+	RegisterMBETimeout("palex")
 
 	const mojangUUID = "f7c77d999f154a66a87dc4a51ef30d19"
 	gotAccount, gotProfile, err := as.ProxyRegister("alex", "incoming-password", mojangUUID)
@@ -66,12 +74,6 @@ func TestProxyRegisterMBEBindCompletesWindow(t *testing.T) {
 	if err := database.DB.First(&reloaded, account.ID).Error; err != nil {
 		t.Fatalf("reload: %v", err)
 	}
-	if reloaded.MojangUUID == nil || *reloaded.MojangUUID != mojangUUID {
-		t.Fatalf("mojang_uuid = %v, want %s", reloaded.MojangUUID, mojangUUID)
-	}
-	if reloaded.MBE {
-		t.Fatal("mbe must be reset to false after bind")
-	}
 	if !reloaded.CBH {
 		t.Fatal("cbh must be preserved (true) by the bind")
 	}
@@ -84,7 +86,18 @@ func TestProxyRegisterMBEBindCompletesWindow(t *testing.T) {
 	if reloaded.LastSignAt == nil {
 		t.Fatal("last_sign_at must be refreshed by the bind")
 	}
-	if !MBETimeoutFor(account.ID).IsZero() {
+
+	var reloadedProfile models.Profile
+	if err := database.DB.First(&reloadedProfile, "id = ?", "palex").Error; err != nil {
+		t.Fatalf("reload profile: %v", err)
+	}
+	if reloadedProfile.MojangUUID == nil || *reloadedProfile.MojangUUID != mojangUUID {
+		t.Fatalf("profile mojang_uuid = %v, want %s", reloadedProfile.MojangUUID, mojangUUID)
+	}
+	if reloadedProfile.MBE {
+		t.Fatal("profile mbe must be reset to false after bind")
+	}
+	if !MBETimeoutFor("palex").IsZero() {
 		t.Fatal("pending mbe timeout must be cancelled after bind")
 	}
 
@@ -100,8 +113,8 @@ func TestProxyRegisterMBEBindCompletesWindow(t *testing.T) {
 	}
 }
 
-// TestProxyRegisterCollisionWithoutMBERejected: mbe=0 keeps Armorial priority — the
-// colliding Mojang player is rejected and the account stays untouched.
+// TestProxyRegisterCollisionWithoutMBERejected: mbe=0 keeps Armorial priority —
+// the colliding Mojang player is rejected and the profile stays untouched.
 func TestProxyRegisterCollisionWithoutMBERejected(t *testing.T) {
 	setupAdminTestDB(t)
 	as := NewAuthService()
@@ -116,22 +129,29 @@ func TestProxyRegisterCollisionWithoutMBERejected(t *testing.T) {
 	if err := database.DB.First(&reloaded, account.ID).Error; err != nil {
 		t.Fatalf("reload: %v", err)
 	}
-	if reloaded.MojangUUID != nil {
-		t.Fatalf("rejected bind must not write mojang_uuid, got %v", *reloaded.MojangUUID)
+	if reloaded.LastSignAt != nil {
+		t.Fatal("rejected bind must not refresh last_sign_at")
 	}
-	if reloaded.MBE {
+	var reloadedProfile models.Profile
+	if err := database.DB.First(&reloadedProfile, "id = ?", "palex").Error; err != nil {
+		t.Fatalf("reload profile: %v", err)
+	}
+	if reloadedProfile.MojangUUID != nil {
+		t.Fatalf("rejected bind must not write mojang_uuid, got %v", *reloadedProfile.MojangUUID)
+	}
+	if reloadedProfile.MBE {
 		t.Fatal("rejected bind must not change mbe")
 	}
 }
 
-// TestProxyRegisterCollisionWithBoundAccountRejected: an account that already
+// TestProxyRegisterCollisionWithBoundProfileRejected: a profile that already
 // carries a different mojang_uuid rejects the collision regardless of mbe.
-func TestProxyRegisterCollisionWithBoundAccountRejected(t *testing.T) {
+func TestProxyRegisterCollisionWithBoundProfileRejected(t *testing.T) {
 	setupAdminTestDB(t)
 	as := NewAuthService()
 	other := "0000000000000000000000000000abcd"
 	account := seedHAAccount(t, "alex", "core-uuid-alex", "$2a$10$existinghash", true)
-	if err := database.DB.Model(&models.Account{}).Where("id = ?", account.ID).Update("mojang_uuid", other).Error; err != nil {
+	if err := database.DB.Model(&models.Profile{}).Where("id = ?", "palex").Update("mojang_uuid", other).Error; err != nil {
 		t.Fatalf("set mojang_uuid: %v", err)
 	}
 
@@ -142,31 +162,37 @@ func TestProxyRegisterCollisionWithBoundAccountRejected(t *testing.T) {
 
 	var reloaded models.Account
 	database.DB.First(&reloaded, account.ID)
-	if reloaded.MojangUUID == nil || *reloaded.MojangUUID != other {
-		t.Fatalf("existing mojang_uuid must be untouched, got %v", reloaded.MojangUUID)
+	if reloaded.LastSignAt != nil {
+		t.Fatal("rejected bind must not refresh last_sign_at")
+	}
+	var reloadedProfile models.Profile
+	database.DB.First(&reloadedProfile, "id = ?", "palex")
+	if reloadedProfile.MojangUUID == nil || *reloadedProfile.MojangUUID != other {
+		t.Fatalf("existing mojang_uuid must be untouched, got %v", reloadedProfile.MojangUUID)
 	}
 }
 
 // TestMBETimeoutExpiryDisablesBind: after the 15-minute window lapses the
-// sweep resets mbe=0, and a later colliding proxy registration is rejected.
+// sweep resets the profile's mbe=0, and a later colliding proxy registration
+// is rejected.
 func TestMBETimeoutExpiryDisablesBind(t *testing.T) {
 	setupAdminTestDB(t)
 	as := NewAuthService()
-	account := seedHAAccount(t, "alex", "core-uuid-alex", "$2a$10$existinghash", true)
-	RegisterMBETimeout(account.ID)
+	seedHAAccount(t, "alex", "core-uuid-alex", "$2a$10$existinghash", true)
+	RegisterMBETimeout("palex")
 
 	// Force expiry: push the deadline into the past, then sweep.
 	mbePendingMu.Lock()
-	mbePending[account.ID] = time.Now().Add(-time.Second)
+	mbePending["palex"] = time.Now().Add(-time.Second)
 	mbePendingMu.Unlock()
 	RunMBETimeoutSweep()
 
-	var expired models.Account
-	if err := database.DB.First(&expired, account.ID).Error; err != nil {
+	var expired models.Profile
+	if err := database.DB.First(&expired, "id = ?", "palex").Error; err != nil {
 		t.Fatalf("reload: %v", err)
 	}
 	if expired.MBE {
-		t.Fatal("mbe must be reset to false after the timeout sweep")
+		t.Fatal("profile mbe must be reset to false after the timeout sweep")
 	}
 
 	_, _, err := as.ProxyRegister("alex", "incoming-password", "f7c77d999f154a66a87dc4a51ef30d19")
@@ -175,26 +201,26 @@ func TestMBETimeoutExpiryDisablesBind(t *testing.T) {
 	}
 }
 
-// TestMBESweepSkipsBoundAccounts: the sweep must not clobber an account whose
+// TestMBESweepSkipsBoundProfiles: the sweep must not clobber a profile whose
 // bind completed between scheduling and the sweep tick.
-func TestMBESweepSkipsBoundAccounts(t *testing.T) {
+func TestMBESweepSkipsBoundProfiles(t *testing.T) {
 	setupAdminTestDB(t)
-	account := seedHAAccount(t, "alex", "core-uuid-alex", "$2a$10$existinghash", true)
+	seedHAAccount(t, "alex", "core-uuid-alex", "$2a$10$existinghash", true)
 	const mojangUUID = "f7c77d999f154a66a87dc4a51ef30d19"
-	RegisterMBETimeout(account.ID)
-	if err := database.DB.Model(&models.Account{}).Where("id = ?", account.ID).Update("mojang_uuid", mojangUUID).Error; err != nil {
+	RegisterMBETimeout("palex")
+	if err := database.DB.Model(&models.Profile{}).Where("id = ?", "palex").Update("mojang_uuid", mojangUUID).Error; err != nil {
 		t.Fatalf("set mojang_uuid: %v", err)
 	}
 
 	mbePendingMu.Lock()
-	mbePending[account.ID] = time.Now().Add(-time.Second)
+	mbePending["palex"] = time.Now().Add(-time.Second)
 	mbePendingMu.Unlock()
 	RunMBETimeoutSweep()
 
-	var reloaded models.Account
-	database.DB.First(&reloaded, account.ID)
+	var reloaded models.Profile
+	database.DB.First(&reloaded, "id = ?", "palex")
 	if reloaded.MojangUUID == nil || *reloaded.MojangUUID != mojangUUID {
-		t.Fatalf("sweep must not touch a bound account's mojang_uuid, got %v", reloaded.MojangUUID)
+		t.Fatalf("sweep must not touch a bound profile's mojang_uuid, got %v", reloaded.MojangUUID)
 	}
 }
 

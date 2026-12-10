@@ -44,7 +44,7 @@ func (Session) TableName() string {
 // Moved from core to Yggdrasil API provider.
 type ProfileKey struct {
 	ID                 int       `gorm:"primaryKey;autoIncrement;column:id"`
-	AccountID          int       `gorm:"column:account_id;uniqueIndex:uk_profile_keys_account_id"`
+	ProfileID          string    `gorm:"type:varchar(32);column:profile_id;uniqueIndex:uk_profile_keys_profile_id"`
 	PublicKey          string    `gorm:"type:text;column:public_key"`
 	PrivateKey         string    `gorm:"type:text;column:private_key"`
 	PublicKeySignature string    `gorm:"type:text;column:public_key_signature"`
@@ -60,22 +60,18 @@ func (ProfileKey) TableName() string {
 
 // --- DTOs for Core API Communication ---
 
-// Account represents a Minecraft account linked to a core user.
-// This establishes the 1:1 mapping between general auth and game auth.
+// Account represents the game-account bridge to a core user.
+// Under Model B (migration 000004) one account owns N profiles and the
+// premium identity (mojang_uuid / mbe / skin_sync / skin_sync_mark) lives on
+// the profiles; the account keeps only the bridge + credential fields.
 type Account struct {
-	ID         int     `gorm:"primaryKey;autoIncrement;column:id"`
-	CoreUserID *string `gorm:"type:varchar(32);uniqueIndex;column:core_user_id"`
-	MojangUUID *string `gorm:"type:varchar(32);column:mojang_uuid;uniqueIndex:uk_accounts_mojang_uuid"`
-	Password   string  `gorm:"type:varchar(255);column:password"` // Only for proxy accounts
-	MBE        bool    `gorm:"type:tinyint(1);not null;default:0;column:mbe"`
-	CBH        bool    `gorm:"type:tinyint(1);not null;default:1;column:cbh"` // 1 = Human, 0 = Proxy/Bot
-	SkinSync   bool    `gorm:"type:tinyint(1);not null;default:1;column:skin_sync"`
-	// SkinSyncMark records the last successful official-skin sync as
-	// "<mojang_uuid>:<texture hash|default>"; empty means never synced.
-	SkinSyncMark *string    `gorm:"type:varchar(128);column:skin_sync_mark"`
-	RegisterAt   time.Time  `gorm:"column:created_at"`
-	LastSignAt   *time.Time `gorm:"column:last_sign_at"`
-	UpdatedAt    time.Time  `gorm:"column:updated_at"`
+	ID         int      `gorm:"primaryKey;autoIncrement;column:id"`
+	CoreUserID *string  `gorm:"type:varchar(32);uniqueIndex;column:core_user_id"`
+	Password   string   `gorm:"type:varchar(255);column:password"` // Only for proxy accounts
+	CBH        bool     `gorm:"type:tinyint(1);not null;default:1;column:cbh"` // 1 = Human, 0 = Proxy/Bot
+	RegisterAt time.Time `gorm:"column:created_at"`
+	LastSignAt *time.Time `gorm:"column:last_sign_at"`
+	UpdatedAt  time.Time  `gorm:"column:updated_at"`
 }
 
 func (Account) TableName() string {
@@ -83,13 +79,24 @@ func (Account) TableName() string {
 }
 
 // Profile represents a Minecraft character.
+// Under Model B each profile carries its own premium identity:
+//   - MojangUUID: bound official uuid for THIS character (NULL = unbound).
+//   - MBE: per-profile Mojang bind window flag.
+//   - SkinSync / SkinSyncMark: per-profile official-skin mirroring state.
+//   - IsDefault: "yes" for exactly one profile per account (the default
+//     selection used when a client does not pick a profile explicitly).
 type Profile struct {
-	ID        string    `gorm:"primaryKey;type:varchar(32);column:id"`
-	AccountID int       `gorm:"column:account_id;index"`
-	Name      string    `gorm:"type:varchar(30);column:name"`
-	Model     string    `gorm:"type:enum('default','slim');default:'default';column:model"`
-	CreatedAt time.Time `gorm:"column:created_at"`
-	UpdatedAt time.Time `gorm:"column:updated_at"`
+	ID           string    `gorm:"primaryKey;type:varchar(32);column:id"`
+	AccountID    int       `gorm:"column:account_id;index"`
+	Name         string    `gorm:"type:varchar(30);column:name"`
+	Model        string    `gorm:"type:enum('default','slim');default:'default';column:model"`
+	MojangUUID   *string   `gorm:"type:varchar(32);charset:utf8mb4;collate:ascii_bin;column:mojang_uuid;uniqueIndex:uk_profiles_mojang_uuid"`
+	MBE          bool      `gorm:"type:tinyint(1);not null;default:0;column:mbe"`
+	SkinSync     bool      `gorm:"type:tinyint(1);not null;default:1;column:skin_sync"`
+	SkinSyncMark  *string  `gorm:"type:varchar(128);column:skin_sync_mark"`
+	IsDefault    string    `gorm:"type:enum('yes','no');not null;default:'no';column:is_default;index:idx_profiles_account_default"`
+	CreatedAt    time.Time `gorm:"column:created_at"`
+	UpdatedAt    time.Time `gorm:"column:updated_at"`
 }
 
 func (Profile) TableName() string {

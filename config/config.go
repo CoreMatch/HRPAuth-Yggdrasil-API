@@ -100,9 +100,22 @@ type RedisConfig struct {
 type YggdrasilConfig struct {
 	Server       ServerConfig
 	Security     YggdrasilSecurityConfig
+	Limits       LimitsConfig
 	FeatureFlags FeatureFlagsConfig
 	Microsoft    MicrosoftConfig
 }
+
+// LimitsConfig holds per-account resource caps.
+type LimitsConfig struct {
+	// MaxProfilesPerAccount caps how many player profiles (characters) one
+	// game account may own (Model B, migration 000004). Unset defaults to
+	// DefaultMaxProfilesPerAccount; a negative value disables the cap.
+	MaxProfilesPerAccount int
+}
+
+// DefaultMaxProfilesPerAccount is the cap applied when
+// yggdrasil.limits.max_profiles_per_account is not present in config.yaml.
+const DefaultMaxProfilesPerAccount = 3
 
 // MicrosoftConfig configures the Microsoft-login mapping. The re-verification
 // base URL is swappable so the whole chain can point at a local mock until the
@@ -300,9 +313,19 @@ func parseYggdrasilConfig(config map[string]interface{}) YggdrasilConfig {
 	return YggdrasilConfig{
 		Server:       parseServerConfig(yggdrasil),
 		Security:     parseYggdrasilSecurityConfig(yggdrasil),
+		Limits:       parseYggdrasilLimitsConfig(yggdrasil),
 		FeatureFlags: parseFeatureFlagsConfig(yggdrasil),
 		Microsoft:    parseMicrosoftConfig(yggdrasil),
 	}
+}
+
+func parseYggdrasilLimitsConfig(yggdrasilConfig map[string]interface{}) LimitsConfig {
+	limits, _ := yggdrasilConfig["limits"].(map[string]interface{})
+	maxProfiles := DefaultMaxProfilesPerAccount
+	if _, ok := limits["max_profiles_per_account"]; ok {
+		maxProfiles = getInt(limits, "max_profiles_per_account")
+	}
+	return LimitsConfig{MaxProfilesPerAccount: maxProfiles}
 }
 
 func parseMicrosoftConfig(yggdrasilConfig map[string]interface{}) MicrosoftConfig {

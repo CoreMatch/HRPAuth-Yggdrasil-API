@@ -69,7 +69,7 @@ Core integration is **switched on solely by filling `core_api.client_id` /
   3. `FetchInternalKey()` — obtains the runtime `X-Internal-Key` used by the
      `/internal/*` endpoints (ADR-0005).
 - **SDK package upload on every start**: the embedded `sdk/` tree (Go `embed`,
-  `main.go:L18-L24 fp=558bf639 ~ )`) is packed as `<name>-sdk.tar.gz` and POSTed to
+  `main.go:L18-L24 fp=43bde254 ~ )`) is packed as `<name>-sdk.tar.gz` and POSTed to
   `/services/sdk-packages`. On HTTP 409 (package name already exists) the old
   package is DELETEd and the upload retried exactly once
   (`controllers/sdk_upload.go::UploadSDKPackage`,
@@ -128,7 +128,7 @@ All paths relative to this repository unless noted.
   `controllers/startup_controller.go::buildRelayRules`;
   `config/config.go::DefaultRelayPathPrefix` (`DefaultRelayPathPrefix = "/yggdrasil-api"`).
 - Internal key fetch: `controllers/startup_controller.go::FetchInternalKey`.
-- SDK embed and upload trigger: `main.go:L18-L24 fp=558bf639 ~ )`,
+- SDK embed and upload trigger: `main.go:L18-L24 fp=43bde254 ~ )`,
   `main.go::main`.
 - 409 conflict → delete → single retry:
   `controllers/sdk_upload.go::UploadSDKPackage`,

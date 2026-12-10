@@ -22,7 +22,10 @@ confirmed deprecated with no successor.
   core's `POST /internal/claim-user` provisions the user (email uniqueness
   409, username idempotency, `verified=true`, bcrypt), and this service links
   `core_user_id` and flips `cbh=1`
-  (`services/admin_service.go::ClaimProxyAccount`). `mojang_uuid` is kept.
+  (`services/admin_service.go::ClaimProxyAccount`). `mojang_uuid` is kept —
+  since Model B that value lives on the account's profiles, and claim touches
+  none of them; the ADR-0015 sync trigger `claim_user` then fires on the
+  account's default profile (`services/auth_service.go::GetDefaultProfile`).
   This is the restored pre-split chain behind the plugin's `/ha reg` command —
   and per the author it is also the sole player-facing email path
   (declare-email stays dead).
@@ -36,6 +39,14 @@ confirmed deprecated with no successor.
   Unknown email and wrong password merge into 403 `invalid_credentials`; a
   target already bound to another uuid yields 409
   `mojang_uuid_already_bound`.
+  **Update (Model B, 2026-12):** with migration `000004_profiles_identity.up.sql`
+  the unique index moved to `profiles.mojang_uuid`, so the transfer operates
+  on profiles: `ForceBindTransfer` resolves the target account's default
+  profile — provisioning a fresh `is_default='yes'` profile when the target
+  has none — explicitly deletes the source account **and its profiles**
+  inside the transaction, and only then writes the uuid onto the target
+  profile. The returned bound profile id drives the `force_bind` skin-sync
+  trigger (ADR-0015).
 - **Cross-database failure policy (claim only)**: core provisioning precedes
   the local link. If the local link fails after the core user is created, the
   player retries; the core endpoint is idempotent by (username, email) and
@@ -65,7 +76,9 @@ confirmed deprecated with no successor.
   entry marked confirmed-deprecated.
 - The mojang-bind completion path of ADR-0006 lives in `ProxyRegister`
   (`services/auth_service.go::ProxyRegister`): a colliding
-  `POST /internal/proxy-register` against an account with `mbe=1` binds the
+  `POST /internal/proxy-register` against an account with `mbe=1` (since
+  Model B: a colliding username against the account's *profile* whose
+  `profiles.mbe=1`) binds the
   mojang_uuid, resets `mbe=0`, cancels the 15-minute revert and preserves
   cbh/password; `mbe=0` collisions return 409 `username_already_bound`.
 - force-bind authenticates with the `user.force-bind.as-service` scope; there

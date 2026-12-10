@@ -17,6 +17,14 @@ Feature flags for the Yggdrasil protocol layer, corresponding to `yggdrasil.feat
 | `username_check` | `true` | Enables username checking (restricts Minecraft profile name format). **Highly recommended to keep `true`**. |
 | `enable_ip_check` | `false` | Enables IP validation. When enabled, `GET /sessionserver/session/minecraft/hasJoined` will check if `query.ip` matches the IP in the session record; if not, it will be rejected (returns 204). |
 
+## Limits (non-flag config)
+
+Not feature flags, but part of the same `yggdrasil.*` config block:
+
+| Configuration Item | Default | Description |
+|--------------------|---------|-------------|
+| `limits.max_profiles_per_account` | `3` | Since Model B (migration `database/migrations/000004_profiles_identity.up.sql`, 2026-12): caps how many player profiles (characters) one game account may own. Parsed into `config.AppConfig.Yggdrasil.Limits.MaxProfilesPerAccount` (`config/config.go::MaxProfilesPerAccount`, default constant `config/config.go::DefaultMaxProfilesPerAccount`; config key `config.yaml (field: max_profiles_per_account)`). A **negative value disables the cap**. When the cap is reached, `POST /player/profile` fails with HTTP 403 and business error code `profile_limit_exceeded`. |
+
 ## Position in Responses
 
 Some flags are returned as-is in the `meta` section of `GET /` (Yggdrasil metadata):

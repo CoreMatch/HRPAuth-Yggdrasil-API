@@ -10,6 +10,24 @@ Minecraft-related logic.
 
 > Reference target: [authlib-injector Yggdrasil Server Technical Specification](https://yushijinhun.github.io/authlib-injector/) and [wiki.vg Authentication](https://wiki.vg/Authentication).
 
+> **Update (Model B, 2026-12).** The premium identity (`mojang_uuid`, `mbe`,
+> `skin_sync`, `skin_sync_mark`) moved from `accounts` to `profiles`
+> (`database/migrations/000004_profiles_identity.up.sql`); one account owns up
+> to `yggdrasil.limits.max_profiles_per_account` profiles (default 3; negative
+> = unlimited) with exactly one `is_default='yes'` (earliest-profile fallback).
+> `/player/profile` therefore became a multi-profile surface: `GET` returns the
+> default profile, `POST` creates an additional profile (optional `name`; new
+> errors 403 `profile_limit_exceeded`, 409 `profile_uuid_conflict` /
+> `profile_name_conflict`), and `POST /player/profile/set-default` swaps the
+> default (`services/player_service.go::SetDefaultProfile`). The four
+> bind/skin-sync action endpoints (`/player/mojang-bind-enable|disable`,
+> `/player/skin-sync-enable|disable`) and `/player/microsoft-bind|unbind`
+> accept an optional `{profile_id}` body falling back to the default profile
+> (`services/auth_service.go::ResolveActionProfile`; unknown or foreign id →
+> 404 `profile_not_found`). `GET /player` reports the default profile's
+> identity. The contract
+> [xref] (`hrpauth-yggdrasil-business.yaml`) was bumped to version 2.0.0.
+
 ## Contents
 
 1. [Conventions](#1-conventions)
@@ -201,9 +219,12 @@ Creates a game-specific account and default profile for an existing core user.
 - **Body**: `{ "identifier": "<email or username>", "password": "<password>", "mojang_uuid": "<optional>" }`.
 - **Logic**:
     1. Verifies credentials against the HRPAuth core service.
-    2. Checks if a game account already exists for the user (1:1 mapping).
+    2. Checks if a game account already exists for the user (core user ↔ game
+       account stays 1:1; under Model B the account may own several profiles,
+       capped by `yggdrasil.limits.max_profiles_per_account`).
     3. Inherits the `username` from the core service for the default profile.
-    4. Binds `mojang_uuid` if provided and valid.
+    4. Binds `mojang_uuid` if provided and valid (Model B: onto the default
+       profile).
 
 ### Data Consistency (Lazy Loading)
 
@@ -231,10 +252,18 @@ Available for creating a game account without an HRPAuth core identity.
 - **Logic**:
     1. `mojang_uuid` already linked to an account → idempotent `200` with the existing account/profile.
     2. Username free → creates an account with `cbh = 0` (Created By Human = false), stores the provided `password` (hashed) for local Yggdrasil auth. Account is subject to bot cleanup if not claimed within 30 days.
-    3. Username collides with an account that has no `mojang_uuid`:
-        - `mbe = 1` → **completes the Mojang bind window** opened by the account owner via `POST /player/mojang-bind-enable`: sets `mojang_uuid`, refreshes `last_sign_at`, resets `mbe = 0`, cancels the pending 15-minute revert. `cbh`, `password`, `core_user_id` and the profile are preserved; the supplied `password` is discarded. Responds `200` with the existing account's `account_id`/`profile_id`.
+    3. Username collides with a profile that has no `mojang_uuid`:
+        - `mbe = 1` (Model B: the flag lives on the colliding **profile**) →
+          **completes the Mojang bind window** opened by the owner via
+          `POST /player/mojang-bind-enable`: sets `mojang_uuid` on that
+          profile, refreshes the account's `last_sign_at`, resets `mbe = 0`,
+          cancels the pending 15-minute revert. `cbh`, `password`,
+          `core_user_id` and the profile are preserved; the supplied
+          `password` is discarded. Responds `200` with the existing account's
+          `account_id`/`profile_id`.
         - `mbe = 0` → `409 username_already_bound` (HA accounts have priority; a Mojang player cannot take the name).
-    4. Username collides with an account already bound to a different `mojang_uuid` → `409 username_already_bound` regardless of `mbe`.
+    4. Username collides with a profile already bound to a different
+       `mojang_uuid` (or with `mbe = 0`) → `409 username_already_bound`.
 
 > Current WinnerProxy behavior: WinnerProxy's stage-3 absorption calls this
 > endpoint (`POST /internal/proxy-register` with `X-Internal-Key`, WinnerProxy

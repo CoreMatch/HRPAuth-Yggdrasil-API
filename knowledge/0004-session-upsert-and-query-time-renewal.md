@@ -10,7 +10,7 @@ broke long-lived players (skins/verification dropping while online). The session
 semantics were therefore tuned for "player stays connected" rather than "strict
 one-shot ticket", and the expiry must stay operator-tunable
 (`yggdrasil.security.session_expiry_seconds`, default 28800 = 8 h,
-`config.yaml:L53-L53 fp=4f5dcadd ~ session_expiry_seconds: 28800`).
+`config.yaml:L55-L55 fp=4f5dcadd ~ session_expiry_seconds: 28800`).
 
 ## Decision
 
@@ -69,7 +69,7 @@ All paths relative to this repository unless noted.
 - Cleanup threshold (expired > 24 h) and schedule:
   `services/auth_service.go::RecordLoginAttempt`,
   `main.go::main`.
-- Expiry setting and default: `config.yaml:L53-L53 fp=4f5dcadd ~ session_expiry_seconds: 28800`; default also in
+- Expiry setting and default: `config.yaml:L55-L55 fp=4f5dcadd ~ session_expiry_seconds: 28800`; default also in
   `controllers/startup_controller.go::buildDefaultConfig`.
 - IP check flag and default off: `config.yaml:L41-L41 fp=9cc042f2 ~ enable_ip_check: false`,
   `controllers/yggdrasil_controller.go::HasJoined`.

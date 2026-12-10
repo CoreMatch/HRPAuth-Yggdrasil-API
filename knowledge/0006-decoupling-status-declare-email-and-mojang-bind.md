@@ -16,10 +16,11 @@ each capability stands now.
 ## Decision (current state)
 
 **mojang-bind — complete.** The opt-in lives at
-`POST /player/mojang-bind-enable|disable` and writes `accounts.mbe`
+`POST /player/mojang-bind-enable|disable` and writes `mbe` (historically
+`accounts.mbe`; since Model B — see the update note below — `profiles.mbe`)
 (`services/player_service.go::EnableMojangBind`,
 `services/player_service.go::DisableMojangBind`), with a 15-minute auto-revert
-for enabled-but-unbound accounts (`services/mbe_timeout.go::MBETimeout`, swept
+for enabled-but-unbound targets (`services/mbe_timeout.go::MBETimeout`, swept
 by `controllers/mbe_timeout_controller.go::MBETimeoutCleanupController`). The
 endpoint is contracted [xref] (MC-Contract `hrpauth-yggdrasil-business.yaml:272-293`)
 and has a WebUI page (`sdk/src/components/MojangBindContent.tsx`). Two design
@@ -31,12 +32,25 @@ points:
   `services/auth_service.go::ValidateToken`). The old core endpoint's dual mode
   (an additional service-token call targeting another user's uid/email) did not
   carry over.
-- The completion path lives in `POST /internal/proxy-register`: a collision
-  against an account with `mbe=1` binds the incoming `mojang_uuid`, resets
-  `mbe=0`, cancels the 15-minute revert and preserves cbh/password; `mbe=0`
-  collisions return 409 `username_already_bound`
+- The completion path lives in `POST /internal/proxy-register`: a username
+  collision against a profile with `mbe=1` and no `mojang_uuid` yet binds the
+  incoming `mojang_uuid` to that profile, resets `mbe=0`, cancels the
+  15-minute revert and preserves cbh/password; `mbe=0` collisions return 409
+  `username_already_bound`
   (`services/auth_service.go::ProxyRegister`; full semantics in ADR-0008).
-  `accounts.mbe` is written by the opt-in and consumed by this branch.
+  `profiles.mbe` is written by the opt-in and consumed by this branch.
+
+**Update (Model B, 2026-12).** Migration `database/migrations/000004_profiles_identity.up.sql`
+moved the whole Mojang-binding identity — `mojang_uuid`, `mbe` — from
+`accounts` down to `profiles`: the opt-in is now per character. The bind
+endpoints accept an optional body `{profile_id}`
+(`services/auth_service.go::ResolveActionProfile`
+fallback chain: requested profile owned by the account → default profile,
+`is_default='yes'` with an earliest-profile fallback); an unknown or foreign
+id yields 404 `profile_not_found`. The 15-minute auto-revert bookkeeping
+(`services/mbe_timeout.go::RegisterMBETimeout`) is keyed by profile id. The
+account-level statements above describe the schema at decision time (and the
+`cbh` flag still lives on `accounts.cbh`).
 
 **declare-email — deprecated with no successor (author decision).** No
 successor endpoint exists in this service or elsewhere in the ecosystem. Email

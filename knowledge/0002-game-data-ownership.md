@@ -21,7 +21,7 @@ migration `database/migrations/000001_init.up.sql` and all prefixed at runtime w
 | `sessions` | moved from core (was in core baseline) |
 | `profiles` | moved from core (was in core baseline) |
 | `profile_properties` | moved from core (was in core baseline) |
-| `profile_keys` | moved from core, **re-keyed** (see below) |
+| `profile_keys` | moved from core, **re-keyed twice** (see below) |
 | `accounts` | **new in this service** — no such table existed in the core |
 
 Key points:
@@ -30,19 +30,35 @@ Key points:
   `profiles`, `profile_properties`, `sessions`, `tokens`
   [xref] (HRPAuth pre-split blob `80bd9cbb`, lines 24/37/48/62), and core
   migration `000004_profile_keys` created `profile_keys`. All five now exist
-  only here.
+  only here; their current shape is `000001_init` plus this service's later
+  migrations, above all `database/migrations/000004_profiles_identity.up.sql`
+  ("Model B", see below).
 - **`accounts` is the bridge table introduced by the split.** It maps
-  `core_user_id` (the core's `users.uuid`) 1:1 to a game account and carries the
-  Mojang-binding and proxy/bot flags (`mbe`, `cbh`) plus the official skin
-  sync state (`skin_sync`, `skin_sync_mark`, ADR-0015,
-  `database/migrations/000002_account_skin_sync.up.sql`)
+  `core_user_id` (the core's `users.uuid`) 1:1 to a game account. At split
+  time it also carried the Mojang-binding and proxy/bot flags (`mbe`, `cbh`)
+  plus the official skin sync state (`skin_sync`, `skin_sync_mark`, ADR-0015,
+  `database/migrations/000002_account_skin_sync.up.sql`). **Update (Model B,
+  2026-12):** migration `database/migrations/000004_profiles_identity.up.sql`
+  strips it back to the bridge + credential columns — `core_user_id`,
+  `password`, `cbh`, `register_at`, `last_sign_at` — and moves the premium
+  identity (`mojang_uuid`, `mbe`, `skin_sync`, `skin_sync_mark`) DOWN onto
+  `profiles`, which additionally gains `is_default enum('yes','no')` (exactly
+  one 'yes' per account, application-maintained). One account now owns N
+  profiles (one per character), each with its own Mojang binding; only `cbh`
+  stays a game flag on the bridge
   (`database/migrations/000001_init.up.sql:L1-L14 fp=f81da341 ~ CREATE TABLE IF NOT EXISTS `accounts` (`,
-  `models/models.go::Account`).
-- **`profile_keys` changed its key during the move**: in the core it was keyed by
-  `user_id varchar(32)` referencing `users(uuid)`; here it is keyed by
+  `models/models.go::Account`, `models/models.go::Profile`).
+- **`profile_keys` changed its key twice.** In the core it was keyed by
+  `user_id varchar(32)` referencing `users(uuid)`; the move re-keyed it to
   `account_id int` referencing `accounts(id)`
-  (`database/migrations/000001_init.up.sql:L74-L88 fp=fd1ba1e6 ~ CREATE TABLE IF NOT EXISTS `profile_keys` (`). Chat-signing
-  keys therefore attach to the game account, not directly to the core user.
+  (`database/migrations/000001_init.up.sql:L74-L88 fp=fd1ba1e6 ~ CREATE TABLE IF NOT EXISTS `profile_keys` (`).
+  **Update (Model B, 2026-12):** migration `000004_profiles_identity.up.sql`
+  re-keys it again to `profile_id varchar(32)` — FK `profiles(id)` ON DELETE
+  CASCADE, unique per profile — and backfills every existing row onto the
+  default profile of the account it used to belong to. Chat-signing keys
+  therefore track the bound character, not the game account or the core user
+  (`database/migrations/000004_profiles_identity.up.sql`,
+  `models/models.go::ProfileKey`).
 - **Table prefixing is applied to migration SQL by string replacement** at startup
   (`controllers/startup_controller.go::wrapReader`); GORM model table
   names use the same prefix (`models/models.go::TableName` etc.).
@@ -73,7 +89,8 @@ Key points:
 
 All paths relative to this repository unless noted.
 
-- Six tables and their DDL: `database/migrations/000001_init.up.sql:L1-L88 fp=d666e522 ~ CREATE TABLE IF NOT EXISTS `accounts` (`.
+- Six tables and their baseline DDL: `database/migrations/000001_init.up.sql:L1-L88 fp=d666e522 ~ CREATE TABLE IF NOT EXISTS `accounts` (`.
+- Model B identity move + `profile_keys` re-key: `database/migrations/000004_profiles_identity.up.sql`; `models/models.go::Profile`, `models/models.go::ProfileKey`.
 - Default table prefix `haygg_`: `config.yaml:L12-L12 fp=d57d76b2 ~ table_prefix: haygg_`; default config
   builder `controllers/startup_controller.go::buildDefaultConfig`.
 - Pre-split core baseline (profiles/profile_properties/sessions/tokens): [xref]

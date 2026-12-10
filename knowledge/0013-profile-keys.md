@@ -32,7 +32,22 @@ Persistent table `profile_keys`, one row per user. Model: [`models/models.go::Pr
 | `refreshed_after` | datetime | When the client is allowed to request a new key pair |
 | `created_at` / `updated_at` | datetime | GORM-managed |
 
-The UNIQUE index on `user_id` guarantees at most one active key pair per user. Expired rows are physically deleted by the periodic cleanup task (see [Rotation Policy](#6-rotation-policy)).
+The UNIQUE index on the owner column guarantees at most one active key pair per owner. Expired rows are physically deleted by the periodic cleanup task (see [Rotation Policy](#6-rotation-policy)).
+
+> **Update (Model B, 2026-12) — the key is `profile_id`, not `user_id`.** The
+> `user_id` row above describes the original core schema. In this service the
+> table was first re-keyed to `account_id` (migration
+> `database/migrations/000001_init.up.sql`), and migration
+> `database/migrations/000004_profiles_identity.up.sql` re-keyed it again to
+> `profile_id varchar(32)` — UNIQUE, FK `profiles(id)` ON DELETE CASCADE —
+> migrating every existing row onto the **default profile** (`is_default='yes'`)
+> of the account that used to own it
+> (`database/migrations/000004_profiles_identity.up.sql`,
+> `models/models.go::ProfileKey`). Chat signing is therefore per character: the
+> key pair signs for the profile that carries the bound identity, and one
+> profile has at most one active key pair. `IssueOrRotate` is scoped by profile
+> id (`services/profile_key_service.go::IssueOrRotate`); all 48h/40h timing
+> statements below are unchanged.
 
 ## 2. Key Pair Generation
 

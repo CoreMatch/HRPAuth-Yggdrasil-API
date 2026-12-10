@@ -205,6 +205,7 @@ func main() {
 		player.GET("", playerCtrl.Info)
 		player.GET("/profile", playerCtrl.GetGameProfile)
 		player.POST("/profile", playerCtrl.CreateGameProfile)
+		player.POST("/profile/set-default", playerCtrl.SetDefaultProfile)
 		player.POST("/mojang-bind-enable", playerCtrl.EnableMojangBind)
 		player.POST("/mojang-bind-disable", playerCtrl.DisableMojangBind)
 		player.POST("/skin-sync-enable", playerCtrl.EnableSkinSync)

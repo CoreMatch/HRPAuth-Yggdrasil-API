@@ -10,8 +10,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/lnb/HRPAuth-Yggdrasil-API/config"
-	"github.com/lnb/HRPAuth-Yggdrasil-API/database"
-	"github.com/lnb/HRPAuth-Yggdrasil-API/models"
 	"github.com/lnb/HRPAuth-Yggdrasil-API/services"
 	"github.com/lnb/HRPAuth-Yggdrasil-API/utils"
 )
@@ -210,6 +208,12 @@ func (yc *YggdrasilController) Authenticate(c *gin.Context) {
 
 	accessToken := utils.GenerateAccessToken()
 	selectedProfile := profiles[0]
+	for _, p := range profiles {
+		if p.IsDefault {
+			selectedProfile = p
+			break
+		}
+	}
 	expiresInDays := config.AppConfig.Yggdrasil.Security.TokenExpiryDays
 
 	if existing := yc.authService.GetValidTokenByClientToken(user.AccountID, clientToken); existing != nil {
@@ -270,14 +274,11 @@ func (yc *YggdrasilController) skinSyncRetryOnLogin(accountID int) {
 	if accountID == 0 {
 		return
 	}
-	var account models.Account
-	if err := database.DB.First(&account, accountID).Error; err != nil {
+	profile := yc.authService.GetDefaultProfile(accountID)
+	if profile == nil || !yc.skinSync.LoginRetryNeeded(profile) {
 		return
 	}
-	if !yc.skinSync.LoginRetryNeeded(&account) {
-		return
-	}
-	yc.skinSync.RequestSkinSync(account.ID, "login_retry")
+	yc.skinSync.RequestSkinSync(profile.ID, "login_retry")
 }
 
 func (yc *YggdrasilController) Refresh(c *gin.Context) {
@@ -321,6 +322,12 @@ func (yc *YggdrasilController) Refresh(c *gin.Context) {
 	}
 	if selectedProfile == nil {
 		selectedProfile = &profiles[0]
+		for i := range profiles {
+			if profiles[i].IsDefault {
+				selectedProfile = &profiles[i]
+				break
+			}
+		}
 	}
 
 	expiresInDays := config.AppConfig.Yggdrasil.Security.TokenExpiryDays
@@ -601,7 +608,15 @@ func (yc *YggdrasilController) PlayerCertificates(c *gin.Context) {
 	}
 
 	pkService := services.NewProfileKeyService()
-	issued, err := pkService.IssueOrRotate(token.AccountID, false)
+	// Model B: profile keys are issued per profile — the session's selected
+	// profile, falling back to the account's default profile.
+	profileID := token.SelectedProfileID
+	if profileID == "" {
+		if p := yc.authService.GetDefaultProfile(token.AccountID); p != nil {
+			profileID = p.ID
+		}
+	}
+	issued, err := pkService.IssueOrRotate(profileID, false)
 	if err != nil {
 		log.Printf("[YGG-BIZ] request_id=%s action=player_certificates account=%d result=issue_failed err=%v status=%d", c.GetString("request_id"), token.AccountID, err, http.StatusInternalServerError)
 		sendYggdrasilError(c, "InternalException", "Failed to issue profile key.", http.StatusInternalServerError)
@@ -704,10 +719,11 @@ func (yc *YggdrasilController) GetTextures(c *gin.Context) {
 			}
 		}
 		profileData = append(profileData, gin.H{
-			"id":       p.ID,
-			"name":     p.Name,
-			"model":    p.Model,
-			"textures": formattedTextures,
+			"id":         p.ID,
+			"name":       p.Name,
+			"model":      p.Model,
+			"is_default": p.IsDefault,
+			"textures":   formattedTextures,
 		})
 	}
 

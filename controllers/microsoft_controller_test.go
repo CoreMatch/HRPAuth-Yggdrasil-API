@@ -62,7 +62,7 @@ func setupMicrosoftEnv(t *testing.T) *gin.Engine {
 	config.AppConfig.Yggdrasil.Security.TokenExpiryDays = 15
 	// Skin sync dispatch runs inline jobs in a goroutine by default; keep it
 	// out of these tests.
-	t.Cleanup(services.OverrideSkinSyncDispatchForTest(func(int, string, func()) {}))
+	t.Cleanup(services.OverrideSkinSyncDispatchForTest(func(string, string, func()) {}))
 
 	// Dead redis: IsLoginRateLimited treats any error as "not limited".
 	// MaxRetries 0 keeps the dial-failure noise and latency down.
@@ -76,12 +76,9 @@ func setupMicrosoftEnv(t *testing.T) *gin.Engine {
 		`CREATE TABLE accounts (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			core_user_id varchar(32),
-			mojang_uuid varchar(32),
 			password varchar(255),
-			mbe BOOLEAN NOT NULL DEFAULT 0,
 			cbh BOOLEAN NOT NULL DEFAULT 1,
-			skin_sync BOOLEAN NOT NULL DEFAULT 1,
-			skin_sync_mark varchar(128),
+			register_at datetime,
 			last_sign_at datetime,
 			created_at datetime,
 			updated_at datetime
@@ -91,6 +88,11 @@ func setupMicrosoftEnv(t *testing.T) *gin.Engine {
 			account_id INTEGER NOT NULL,
 			name varchar(30) NOT NULL UNIQUE,
 			model varchar(16) DEFAULT 'default',
+			mojang_uuid varchar(32) UNIQUE,
+			mbe BOOLEAN NOT NULL DEFAULT 0,
+			skin_sync BOOLEAN NOT NULL DEFAULT 1,
+			skin_sync_mark varchar(128),
+			is_default varchar(8) NOT NULL DEFAULT 'no',
 			created_at datetime,
 			updated_at datetime
 		)`,
@@ -156,9 +158,17 @@ func TestMicrosoftExchangeAbsorbsNewIdentity(t *testing.T) {
 		t.Fatal("freshly absorbed account must have claimRequired=true")
 	}
 
-	// The absorbed account exists, cbh=0, bound to the genuine uuid.
+	// The absorbed account exists, cbh=0, with its default profile bound to
+	// the genuine uuid.
+	var bound models.Profile
+	if err := database.DB.Where("mojang_uuid = ?", genuineUUID).First(&bound).Error; err != nil {
+		t.Fatalf("absorbed profile missing: %v", err)
+	}
+	if bound.IsDefault != "yes" {
+		t.Fatalf("absorbed profile must be the default, got is_default=%q", bound.IsDefault)
+	}
 	var account models.Account
-	if err := database.DB.Where("mojang_uuid = ?", genuineUUID).First(&account).Error; err != nil {
+	if err := database.DB.First(&account, bound.AccountID).Error; err != nil {
 		t.Fatalf("absorbed account missing: %v", err)
 	}
 	if account.CBH {
@@ -170,12 +180,13 @@ func TestMicrosoftExchangeReturnsExistingBoundAccount(t *testing.T) {
 	newMCMock(t, http.StatusOK, `{"id":"`+genuineUUID+`","name":"BoundPlayer"}`)
 	r := setupMicrosoftEnv(t)
 
-	// Seed an already-bound, claimed account with a profile.
-	account := models.Account{CBH: true, MojangUUID: &genuineUUID}
+	// Seed an already-bound, claimed account with a default profile.
+	account := models.Account{CBH: true}
 	if err := database.DB.Create(&account).Error; err != nil {
 		t.Fatalf("seed account: %v", err)
 	}
-	profile := models.Profile{ID: "pbound", AccountID: account.ID, Name: "BoundPlayer", Model: "default"}
+	boundUUID := genuineUUID
+	profile := models.Profile{ID: "pbound", AccountID: account.ID, Name: "BoundPlayer", Model: "default", MojangUUID: &boundUUID, IsDefault: "yes"}
 	if err := database.DB.Create(&profile).Error; err != nil {
 		t.Fatalf("seed profile: %v", err)
 	}
@@ -192,11 +203,11 @@ func TestMicrosoftExchangeReturnsExistingBoundAccount(t *testing.T) {
 		t.Fatal("claimed bound account must have claimRequired=false")
 	}
 
-	// No second account was created for the same uuid.
+	// No second profile was created for the same uuid.
 	var count int64
-	database.DB.Model(&models.Account{}).Where("mojang_uuid = ?", genuineUUID).Count(&count)
+	database.DB.Model(&models.Profile{}).Where("mojang_uuid = ?", genuineUUID).Count(&count)
 	if count != 1 {
-		t.Fatalf("accounts with uuid = %d, want exactly 1", count)
+		t.Fatalf("profiles with uuid = %d, want exactly 1", count)
 	}
 }
 
@@ -222,7 +233,7 @@ func TestMicrosoftExchangeNameCollisionConflict(t *testing.T) {
 	if err := database.DB.Model(&account).UpdateColumn("cbh", true).Error; err != nil {
 		t.Fatalf("seed cbh: %v", err)
 	}
-	profile := models.Profile{ID: "palex", AccountID: account.ID, Name: "alex", Model: "default"}
+	profile := models.Profile{ID: "palex", AccountID: account.ID, Name: "alex", Model: "default", IsDefault: "yes"}
 	if err := database.DB.Create(&profile).Error; err != nil {
 		t.Fatalf("seed profile: %v", err)
 	}
@@ -262,7 +273,7 @@ func TestMicrosoftBindAndUnbind(t *testing.T) {
 	if err := database.DB.Model(&account).UpdateColumn("cbh", true).Error; err != nil {
 		t.Fatalf("seed cbh: %v", err)
 	}
-	profile := models.Profile{ID: "puser", AccountID: account.ID, Name: "hauser", Model: "default"}
+	profile := models.Profile{ID: "puser", AccountID: account.ID, Name: "hauser", Model: "default", IsDefault: "yes"}
 	if err := database.DB.Create(&profile).Error; err != nil {
 		t.Fatalf("seed profile: %v", err)
 	}
@@ -273,8 +284,8 @@ func TestMicrosoftBindAndUnbind(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("bind status = %d, want 200 (body=%s)", w.Code, w.Body.String())
 	}
-	var reloaded models.Account
-	database.DB.First(&reloaded, account.ID)
+	var reloaded models.Profile
+	database.DB.First(&reloaded, "id = ?", "puser")
 	if reloaded.MojangUUID == nil || *reloaded.MojangUUID != genuineUUID {
 		t.Fatalf("mojang_uuid = %v, want bound", reloaded.MojangUUID)
 	}
@@ -284,7 +295,7 @@ func TestMicrosoftBindAndUnbind(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("unbind status = %d, want 200 (body=%s)", w.Code, w.Body.String())
 	}
-	database.DB.First(&reloaded, account.ID)
+	database.DB.First(&reloaded, "id = ?", "puser")
 	if reloaded.MojangUUID != nil {
 		t.Fatalf("mojang_uuid after unbind = %v, want nil", *reloaded.MojangUUID)
 	}
@@ -300,13 +311,13 @@ func TestMicrosoftBindRejectsDifferentBoundUUID(t *testing.T) {
 	newMCMock(t, http.StatusOK, `{"id":"`+genuineUUID+`","name":"GenuinePlayer"}`)
 	r := setupMicrosoftEnv(t)
 
-	// Caller already bound to a DIFFERENT uuid.
+	// Caller's default profile is already bound to a DIFFERENT uuid.
 	other := "11111111111111111111111111111111"
-	account := models.Account{CBH: true, MojangUUID: &other}
+	account := models.Account{CBH: true}
 	if err := database.DB.Create(&account).Error; err != nil {
 		t.Fatalf("seed account: %v", err)
 	}
-	profile := models.Profile{ID: "puser", AccountID: account.ID, Name: "hauser", Model: "default"}
+	profile := models.Profile{ID: "puser", AccountID: account.ID, Name: "hauser", Model: "default", MojangUUID: &other, IsDefault: "yes"}
 	if err := database.DB.Create(&profile).Error; err != nil {
 		t.Fatalf("seed profile: %v", err)
 	}

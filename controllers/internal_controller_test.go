@@ -28,7 +28,7 @@ func setupInternalControllerEnv(t *testing.T) *gin.Engine {
 	}
 	config.AppConfig.Runtime.InternalKey = "test-internal-key"
 	// Bind paths now schedule skin syncs; keep them out of unrelated tests.
-	t.Cleanup(services.OverrideSkinSyncDispatchForTest(func(int, string, func()) {}))
+	t.Cleanup(services.OverrideSkinSyncDispatchForTest(func(string, string, func()) {}))
 
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "internal-test.db")), &gorm.Config{})
 	if err != nil {
@@ -38,12 +38,9 @@ func setupInternalControllerEnv(t *testing.T) *gin.Engine {
 		`CREATE TABLE accounts (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			core_user_id varchar(32),
-			mojang_uuid varchar(32),
 			password varchar(255),
-			mbe BOOLEAN NOT NULL DEFAULT 0,
 			cbh BOOLEAN NOT NULL DEFAULT 1,
-			skin_sync BOOLEAN NOT NULL DEFAULT 1,
-			skin_sync_mark varchar(128),
+			register_at datetime,
 			last_sign_at datetime,
 			created_at datetime,
 			updated_at datetime
@@ -53,6 +50,11 @@ func setupInternalControllerEnv(t *testing.T) *gin.Engine {
 			account_id INTEGER NOT NULL,
 			name varchar(30) NOT NULL UNIQUE,
 			model varchar(16) DEFAULT 'default',
+			mojang_uuid varchar(32) UNIQUE,
+			mbe BOOLEAN NOT NULL DEFAULT 0,
+			skin_sync BOOLEAN NOT NULL DEFAULT 1,
+			skin_sync_mark varchar(128),
+			is_default varchar(8) NOT NULL DEFAULT 'no',
 			created_at datetime,
 			updated_at datetime
 		)`,
@@ -140,7 +142,7 @@ func TestProxyRegisterCollisionRespondsConflict(t *testing.T) {
 	if err := database.DB.Model(&account).UpdateColumn("cbh", true).Error; err != nil {
 		t.Fatalf("seed cbh: %v", err)
 	}
-	profile := models.Profile{ID: "palex", AccountID: account.ID, Name: "alex", Model: "default"}
+	profile := models.Profile{ID: "palex", AccountID: account.ID, Name: "alex", Model: "default", IsDefault: "yes"}
 	if err := database.DB.Create(&profile).Error; err != nil {
 		t.Fatalf("seed profile: %v", err)
 	}
@@ -153,9 +155,9 @@ func TestProxyRegisterCollisionRespondsConflict(t *testing.T) {
 		t.Fatalf("code = %q, want %q", code, CodeUsernameAlreadyBound)
 	}
 
-	// The account must remain untouched.
-	var reloaded models.Account
-	database.DB.First(&reloaded, account.ID)
+	// The profile must remain untouched.
+	var reloaded models.Profile
+	database.DB.First(&reloaded, "id = ?", "palex")
 	if reloaded.MojangUUID != nil {
 		t.Fatalf("rejected collision must not bind mojang_uuid, got %v", *reloaded.MojangUUID)
 	}
@@ -164,14 +166,17 @@ func TestProxyRegisterCollisionRespondsConflict(t *testing.T) {
 func TestProxyRegisterMBEBindOverHTTP(t *testing.T) {
 	r := setupInternalControllerEnv(t)
 
-	// Seed an HA account with an open mbe window.
-	account := models.Account{CBH: true, MBE: true}
+	// Seed an HA account whose default profile has an open mbe window.
+	account := models.Account{CBH: true}
 	if err := database.DB.Create(&account).Error; err != nil {
 		t.Fatalf("seed account: %v", err)
 	}
-	profile := models.Profile{ID: "palex", AccountID: account.ID, Name: "alex", Model: "default"}
+	profile := models.Profile{ID: "palex", AccountID: account.ID, Name: "alex", Model: "default", MBE: true, IsDefault: "yes"}
 	if err := database.DB.Create(&profile).Error; err != nil {
 		t.Fatalf("seed profile: %v", err)
+	}
+	if err := database.DB.Model(&profile).UpdateColumn("mbe", true).Error; err != nil {
+		t.Fatalf("seed profile mbe: %v", err)
 	}
 
 	w := proxyRegisterRequest(r, "test-internal-key", `{"username":"alex","password":"incoming","mojang_uuid":"f7c77d999f154a66a87dc4a51ef30d19"}`)
@@ -179,15 +184,17 @@ func TestProxyRegisterMBEBindOverHTTP(t *testing.T) {
 		t.Fatalf("status = %d, want 200 (body=%s)", w.Code, w.Body.String())
 	}
 
-	var reloaded models.Account
-	database.DB.First(&reloaded, account.ID)
+	var reloaded models.Profile
+	database.DB.First(&reloaded, "id = ?", "palex")
 	if reloaded.MojangUUID == nil || *reloaded.MojangUUID != "f7c77d999f154a66a87dc4a51ef30d19" {
 		t.Fatalf("mojang_uuid = %v, want bound", reloaded.MojangUUID)
 	}
 	if reloaded.MBE {
 		t.Fatal("mbe must be reset after the bind")
 	}
-	if !reloaded.CBH {
+	var reloadedAccount models.Account
+	database.DB.First(&reloadedAccount, account.ID)
+	if !reloadedAccount.CBH {
 		t.Fatal("cbh must be preserved by the bind")
 	}
 }
@@ -200,8 +207,15 @@ func TestProxyRegisterCreatesProxyAccount(t *testing.T) {
 		t.Fatalf("status = %d, want 200 (body=%s)", w.Code, w.Body.String())
 	}
 
+	var bound models.Profile
+	if err := database.DB.Where("mojang_uuid = ?", "f7c77d999f154a66a87dc4a51ef30d19").First(&bound).Error; err != nil {
+		t.Fatalf("created profile missing: %v", err)
+	}
+	if bound.IsDefault != "yes" {
+		t.Fatalf("first profile must be the default, got is_default=%q", bound.IsDefault)
+	}
 	var account models.Account
-	if err := database.DB.Where("mojang_uuid = ?", "f7c77d999f154a66a87dc4a51ef30d19").First(&account).Error; err != nil {
+	if err := database.DB.First(&account, bound.AccountID).Error; err != nil {
 		t.Fatalf("created account missing: %v", err)
 	}
 	if account.CBH {

@@ -49,6 +49,11 @@ type MicrosoftExchangeRequest struct {
 
 type MicrosoftBindRequest struct {
 	MCAccessToken string `json:"mcAccessToken"`
+	ProfileID     string `json:"profile_id"` // optional; falls back to the default profile
+}
+
+type MicrosoftUnbindRequest struct {
+	ProfileID string `json:"profile_id"` // optional; falls back to the default profile
 }
 
 // mapVerificationError maps a MicrosoftService re-verification error onto the
@@ -97,11 +102,19 @@ func (mc *MicrosoftController) Exchange(c *gin.Context) {
 		return
 	}
 
-	// Resolve the account for the genuine uuid: an already-linked account is
-	// used as-is; an unlinked one is absorbed with the proxy-register decision
-	// tree (the same semantics WinnerProxy's hasJoined stage 3 uses).
+	// Resolve the account for the genuine uuid (Model B: the binding lives on
+	// a profile): an already-linked account is used as-is; an unlinked one is
+	// absorbed with the proxy-register decision tree (the same semantics
+	// WinnerProxy's hasJoined stage 3 uses).
 	var account models.Account
-	if err := database.DB.Where("mojang_uuid = ?", profile.ID).First(&account).Error; err != nil {
+	var boundProfile models.Profile
+	resolved := false
+	if err := database.DB.Where("mojang_uuid = ?", profile.ID).First(&boundProfile).Error; err == nil {
+		if err := database.DB.Where("id = ?", boundProfile.AccountID).First(&account).Error; err == nil {
+			resolved = true
+		}
+	}
+	if !resolved {
 		absorbed, _, perr := mc.authService.ProxyRegister(profile.Name, utils.GenerateAccessToken(), profile.ID)
 		if perr != nil {
 			if errors.Is(perr, services.ErrUsernameAlreadyBound) {
@@ -154,6 +167,12 @@ func (mc *MicrosoftController) issueSession(accountID int, clientToken string) (
 	}
 	accessToken := utils.GenerateAccessToken()
 	selected := profiles[0]
+	for _, p := range profiles {
+		if p.IsDefault {
+			selected = p
+			break
+		}
+	}
 	expiresInDays := config.AppConfig.Yggdrasil.Security.TokenExpiryDays
 
 	if existing := mc.authService.GetValidTokenByClientToken(accountID, clientToken); existing != nil {
@@ -179,14 +198,11 @@ func (mc *MicrosoftController) skinSyncRetryOnLogin(accountID int) {
 	if accountID == 0 {
 		return
 	}
-	var account models.Account
-	if err := database.DB.First(&account, accountID).Error; err != nil {
+	profile := mc.authService.GetDefaultProfile(accountID)
+	if profile == nil || !mc.skinSync.LoginRetryNeeded(profile) {
 		return
 	}
-	if !mc.skinSync.LoginRetryNeeded(&account) {
-		return
-	}
-	mc.skinSync.RequestSkinSync(account.ID, "login_retry")
+	mc.skinSync.RequestSkinSync(profile.ID, "login_retry")
 }
 
 // Bind POST /player/microsoft-bind — voluntary on-the-spot bind for the caller.
@@ -218,34 +234,49 @@ func (mc *MicrosoftController) Bind(c *gin.Context) {
 		return
 	}
 
+	// Model B: the bind targets one profile (selected via optional
+	// profile_id, falling back to the account's default profile).
+	target := mc.authService.ResolveActionProfile(account.ID, strings.TrimSpace(req.ProfileID))
+	if target == nil {
+		respondError(c, http.StatusNotFound, CodeProfileNotFound, "profile not found for this account")
+		return
+	}
+
 	// Idempotent: already bound to this exact uuid.
-	if account.MojangUUID != nil && *account.MojangUUID == profile.ID {
-		info, _ := mc.playerSvc.GetPlayerInfo(bearer)
+	if target.MojangUUID != nil && *target.MojangUUID == profile.ID {
+		info, _ := mc.playerSvc.GetPlayerInfoFor(bearer, target.ID)
 		respondOK(c, "Already bound", info)
 		return
 	}
-	// The caller's account is bound to a different uuid — unbind first.
-	if account.MojangUUID != nil && *account.MojangUUID != "" {
-		respondError(c, http.StatusConflict, CodeMojangUUIDAlreadyBound, "account already bound to a different mojang_uuid")
+	// The target profile is bound to a different uuid — unbind first.
+	if target.MojangUUID != nil && *target.MojangUUID != "" {
+		respondError(c, http.StatusConflict, CodeMojangUUIDAlreadyBound, "profile already bound to a different mojang_uuid")
 		return
 	}
-	// The uuid belongs to another account — operator force-bind territory.
-	var owner models.Account
-	if err := database.DB.Where("mojang_uuid = ?", profile.ID).First(&owner).Error; err == nil && owner.ID != account.ID {
-		respondError(c, http.StatusConflict, CodeMojangUUIDBoundToAnother, "mojang_uuid already bound to another account")
+	// The uuid belongs to another profile — operator force-bind territory.
+	var owner models.Profile
+	if err := database.DB.Where("mojang_uuid = ?", profile.ID).First(&owner).Error; err == nil && owner.ID != target.ID {
+		respondError(c, http.StatusConflict, CodeMojangUUIDBoundToAnother, "mojang_uuid already bound to another profile")
 		return
 	}
 
-	if err := database.DB.Model(&models.Account{}).
-		Where("id = ?", account.ID).
-		Updates(map[string]interface{}{"mojang_uuid": profile.ID, "last_sign_at": time.Now()}).Error; err != nil {
+	if err := database.DB.Model(&models.Profile{}).
+		Where("id = ?", target.ID).
+		Updates(map[string]interface{}{"mojang_uuid": profile.ID, "mbe": false}).Error; err != nil {
 		respondError(c, http.StatusInternalServerError, CodeInternalError, "failed to bind")
 		return
 	}
-	log.Printf("[YGG-BIZ] request_id=%s action=microsoft_bind account=%d mojang_uuid=%s result=success", c.GetString("request_id"), account.ID, profile.ID)
-	mc.skinSync.RequestSkinSync(account.ID, "microsoft_bind")
+	services.CancelMBETimeout(target.ID)
+	if err := database.DB.Model(&models.Account{}).
+		Where("id = ?", account.ID).
+		Update("last_sign_at", time.Now()).Error; err != nil {
+		respondError(c, http.StatusInternalServerError, CodeInternalError, "failed to bind")
+		return
+	}
+	log.Printf("[YGG-BIZ] request_id=%s action=microsoft_bind account=%d profile=%s mojang_uuid=%s result=success", c.GetString("request_id"), account.ID, target.ID, profile.ID)
+	mc.skinSync.RequestSkinSync(target.ID, "microsoft_bind")
 
-	info, err := mc.playerSvc.GetPlayerInfo(bearer)
+	info, err := mc.playerSvc.GetPlayerInfoFor(bearer, target.ID)
 	if err != nil {
 		respondError(c, http.StatusInternalServerError, CodeInternalError, "failed to read player info")
 		return
@@ -253,7 +284,8 @@ func (mc *MicrosoftController) Bind(c *gin.Context) {
 	respondOK(c, "Microsoft account bound", info)
 }
 
-// Unbind POST /player/microsoft-unbind — clear the caller's mojang_uuid.
+// Unbind POST /player/microsoft-unbind — clear the selected profile's
+// mojang_uuid (optional profile_id, falls back to the default profile).
 func (mc *MicrosoftController) Unbind(c *gin.Context) {
 	bearer := extractBearer(c)
 	account, err := mc.playerSvc.ResolveAccount(bearer)
@@ -262,16 +294,27 @@ func (mc *MicrosoftController) Unbind(c *gin.Context) {
 		return
 	}
 
-	// Idempotent: clearing an already-unbound account succeeds.
-	if err := database.DB.Model(&models.Account{}).
-		Where("id = ?", account.ID).
+	profileID := ""
+	var req MicrosoftUnbindRequest
+	_ = c.ShouldBindJSON(&req) // body optional: empty/absent falls back to the default profile
+	profileID = strings.TrimSpace(req.ProfileID)
+
+	target := mc.authService.ResolveActionProfile(account.ID, profileID)
+	if target == nil {
+		respondError(c, http.StatusNotFound, CodeProfileNotFound, "profile not found for this account")
+		return
+	}
+
+	// Idempotent: clearing an already-unbound profile succeeds.
+	if err := database.DB.Model(&models.Profile{}).
+		Where("id = ?", target.ID).
 		Update("mojang_uuid", nil).Error; err != nil {
 		respondError(c, http.StatusInternalServerError, CodeInternalError, "failed to unbind")
 		return
 	}
-	log.Printf("[YGG-BIZ] request_id=%s action=microsoft_unbind account=%d result=success", c.GetString("request_id"), account.ID)
+	log.Printf("[YGG-BIZ] request_id=%s action=microsoft_unbind account=%d profile=%s result=success", c.GetString("request_id"), account.ID, target.ID)
 
-	info, err := mc.playerSvc.GetPlayerInfo(bearer)
+	info, err := mc.playerSvc.GetPlayerInfoFor(bearer, target.ID)
 	if err != nil {
 		respondError(c, http.StatusInternalServerError, CodeInternalError, "failed to read player info")
 		return

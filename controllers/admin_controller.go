@@ -182,7 +182,7 @@ func (ac *AdminController) ForceBind(c *gin.Context) {
 		return
 	}
 
-	source, _, err := ac.adminSvc.FindAccountByProfileName(username)
+	source, sourceProfile, err := ac.adminSvc.FindAccountByProfileName(username)
 	if err != nil {
 		log.Printf("[YGG-BIZ] request_id=%s action=force_bind username=%s result=lookup_failed err=%v", c.GetString("request_id"), username, err)
 		respondError(c, http.StatusInternalServerError, CodeInternalError, "Failed to look up account")
@@ -192,11 +192,11 @@ func (ac *AdminController) ForceBind(c *gin.Context) {
 		respondError(c, http.StatusNotFound, CodeUserNotFound, "target proxy account not found")
 		return
 	}
-	if source.MojangUUID == nil || *source.MojangUUID == "" {
+	if sourceProfile == nil || sourceProfile.MojangUUID == nil || *sourceProfile.MojangUUID == "" {
 		respondError(c, http.StatusBadRequest, CodeNoMojangUUID, "proxy account has no mojang_uuid to transfer")
 		return
 	}
-	mojangUUID := *source.MojangUUID
+	mojangUUID := *sourceProfile.MojangUUID
 
 	targetUser, err := ac.coreClient.VerifyCredentials(email, req.Password)
 	if err != nil || targetUser == nil || targetUser.UUID == "" {
@@ -204,7 +204,7 @@ func (ac *AdminController) ForceBind(c *gin.Context) {
 		return
 	}
 
-	targetAccountID, err := ac.adminSvc.ForceBindTransfer(source.ID, targetUser.UUID, mojangUUID)
+	targetAccountID, _, err := ac.adminSvc.ForceBindTransfer(source.ID, targetUser.UUID, mojangUUID)
 	if err != nil {
 		if errors.Is(err, services.ErrMojangUUIDAlreadyBound) {
 			respondError(c, http.StatusConflict, CodeMojangUUIDAlreadyBound, "target account already bound to another mojang_uuid")

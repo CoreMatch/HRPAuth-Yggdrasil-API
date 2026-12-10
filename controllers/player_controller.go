@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -45,6 +46,39 @@ func extractBearer(c *gin.Context) string {
 
 // --- /player 系列 ---
 
+// optionalProfileID 解析 POST 操作端点可选请求体中的 profile_id。
+// 空 body 返回 "" (作用于默认 profile)；非法 JSON 返回 error。
+func optionalProfileID(c *gin.Context) (string, error) {
+	if c.Request.Body == nil {
+		return "", nil
+	}
+	raw, err := io.ReadAll(io.LimitReader(c.Request.Body, 1<<16))
+	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
+		return "", nil
+	}
+	var body struct {
+		ProfileID string `json:"profile_id"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(body.ProfileID), nil
+}
+
+// respondPlayerActionError maps the shared error set of the /player action
+// endpoints onto stable HTTP responses.
+func respondPlayerActionError(c *gin.Context, err error, action string) {
+	switch {
+	case errors.Is(err, services.ErrActionProfileNotFound):
+		respondError(c, http.StatusNotFound, CodeProfileNotFound, "profile not found for this account")
+	case errors.Is(err, services.ErrCoreTokenInvalid), errors.Is(err, services.ErrAccountNotBound):
+		respondError(c, http.StatusUnauthorized, CodeInvalidCredentials, "invalid or missing bearer token")
+	default:
+		log.Printf("[YGG-BIZ] request_id=%s action=%s result=failed err=%v", c.GetString("request_id"), action, err)
+		respondError(c, http.StatusInternalServerError, CodeInternalError, "failed to update player state")
+	}
+}
+
 // Info GET /player — 返回当前 Bearer 对应 Game Account 的摘要 (uid/mbe/mojang_uuid/cbh)。
 func (pc *PlayerController) Info(c *gin.Context) {
 	bearer := extractBearer(c)
@@ -74,6 +108,7 @@ type createGameProfileRequest struct {
 	Mode     string `json:"mode" binding:"required"`
 	UUID     string `json:"uuid"`
 	Username string `json:"username"`
+	Name     string `json:"name"`
 }
 
 type mojangNameLookupResponse struct {
@@ -89,23 +124,19 @@ func (pc *PlayerController) CreateGameProfile(c *gin.Context) {
 	}
 
 	bearer := extractBearer(c)
-	existing, err := pc.playerSvc.GetProfile(bearer)
-	if err != nil {
-		if errors.Is(err, services.ErrCoreTokenInvalid) {
-			respondError(c, http.StatusUnauthorized, CodeInvalidCredentials, "invalid or missing Core bearer token")
-			return
-		}
-		log.Printf("[YGG-BIZ] request_id=%s action=create_profile result=lookup_failed err=%v", c.GetString("request_id"), err)
-		respondError(c, http.StatusInternalServerError, CodeInternalError, "failed to check profile")
-		return
-	}
-	if existing != nil {
-		respondError(c, http.StatusConflict, CodeProfileAlreadyExists, "a profile has already been created for this account")
-		return
-	}
-
 	profileID := ""
 	premiumName := ""
+	switch req.Mode {
+	case "random", "custom":
+		// 可选的自定义游戏名：多 profile 账号的名字必须互不相同。
+		if requested := strings.TrimSpace(req.Name); requested != "" {
+			if !isValidMojangUsername(requested) {
+				respondError(c, http.StatusBadRequest, CodeUsernameInvalid, "invalid profile name")
+				return
+			}
+			premiumName = requested
+		}
+	}
 	switch req.Mode {
 	case "random":
 		profileID = utils.GenerateUnsignedUUID()
@@ -116,6 +147,10 @@ func (pc *PlayerController) CreateGameProfile(c *gin.Context) {
 	case "custom":
 		profileID = req.UUID
 	case "mojang":
+		if strings.TrimSpace(req.Name) != "" {
+			respondError(c, http.StatusBadRequest, CodeInvalidRequest, "name must be omitted in mojang mode")
+			return
+		}
 		if !isValidMojangUsername(req.Username) {
 			respondError(c, http.StatusBadRequest, CodeUsernameInvalid, "invalid Mojang username")
 			return
@@ -157,6 +192,8 @@ func (pc *PlayerController) CreateGameProfile(c *gin.Context) {
 		switch {
 		case errors.Is(err, services.ErrProfileAlreadyExists):
 			respondError(c, http.StatusConflict, CodeProfileAlreadyExists, "a profile has already been created for this account")
+		case errors.Is(err, services.ErrProfileLimitExceeded):
+			respondError(c, http.StatusForbidden, CodeProfileLimitExceeded, "profile limit reached for this account")
 		case errors.Is(err, services.ErrProfileUUIDInvalid):
 			respondError(c, http.StatusBadRequest, CodeInvalidMojangUUID, "profile uuid must be 32 hexadecimal characters")
 		case errors.Is(err, services.ErrProfileUUIDConflict):
@@ -193,52 +230,87 @@ func isValidMojangUsername(username string) bool {
 	return true
 }
 
-// EnableMojangBind POST /player/mojang-bind-enable — mbe=1 并挂 15 分钟自动回收。
+// EnableMojangBind POST /player/mojang-bind-enable — profile mbe=1 并挂 15 分钟自动回收。
+// 可选 body {"profile_id": "..."}，缺省作用于默认 profile。
 func (pc *PlayerController) EnableMojangBind(c *gin.Context) {
-	bearer := extractBearer(c)
-	info, err := pc.playerSvc.EnableMojangBind(bearer)
-	if err != nil {
-		respondError(c, http.StatusUnauthorized, CodeInvalidCredentials, "invalid or missing bearer token")
+	profileID, perr := optionalProfileID(c)
+	if perr != nil {
+		respondError(c, http.StatusBadRequest, CodeInvalidJSONBody, "invalid request body")
 		return
 	}
-	log.Printf("[YGG-BIZ] request_id=%s action=mojang_bind_enable account=%d mbe=%t", c.GetString("request_id"), info.AccountID, info.MBE)
+	info, err := pc.playerSvc.EnableMojangBind(extractBearer(c), profileID)
+	if err != nil {
+		respondPlayerActionError(c, err, "mojang_bind_enable")
+		return
+	}
+	log.Printf("[YGG-BIZ] request_id=%s action=mojang_bind_enable account=%d profile=%s mbe=%t", c.GetString("request_id"), info.AccountID, info.ProfileID, info.MBE)
 	respondOK(c, "Mojang bind enabled", info)
 }
 
-// DisableMojangBind POST /player/mojang-bind-disable — mbe=0。
+// DisableMojangBind POST /player/mojang-bind-disable — profile mbe=0。
 func (pc *PlayerController) DisableMojangBind(c *gin.Context) {
-	bearer := extractBearer(c)
-	info, err := pc.playerSvc.DisableMojangBind(bearer)
-	if err != nil {
-		respondError(c, http.StatusUnauthorized, CodeInvalidCredentials, "invalid or missing bearer token")
+	profileID, perr := optionalProfileID(c)
+	if perr != nil {
+		respondError(c, http.StatusBadRequest, CodeInvalidJSONBody, "invalid request body")
 		return
 	}
-	log.Printf("[YGG-BIZ] request_id=%s action=mojang_bind_disable account=%d mbe=%t", c.GetString("request_id"), info.AccountID, info.MBE)
+	info, err := pc.playerSvc.DisableMojangBind(extractBearer(c), profileID)
+	if err != nil {
+		respondPlayerActionError(c, err, "mojang_bind_disable")
+		return
+	}
+	log.Printf("[YGG-BIZ] request_id=%s action=mojang_bind_disable account=%d profile=%s mbe=%t", c.GetString("request_id"), info.AccountID, info.ProfileID, info.MBE)
 	respondOK(c, "Mojang bind disabled", info)
 }
 
-// EnableSkinSync POST /player/skin-sync-enable — skin_sync=1；已绑定时立即调度同步。
+// EnableSkinSync POST /player/skin-sync-enable — profile skin_sync=1；已绑定时立即调度同步。
 func (pc *PlayerController) EnableSkinSync(c *gin.Context) {
-	bearer := extractBearer(c)
-	info, err := pc.playerSvc.EnableSkinSync(bearer)
-	if err != nil {
-		respondError(c, http.StatusUnauthorized, CodeInvalidCredentials, "invalid or missing bearer token")
+	profileID, perr := optionalProfileID(c)
+	if perr != nil {
+		respondError(c, http.StatusBadRequest, CodeInvalidJSONBody, "invalid request body")
 		return
 	}
-	log.Printf("[YGG-BIZ] request_id=%s action=skin_sync_enable account=%d skin_sync=%t", c.GetString("request_id"), info.AccountID, info.SkinSync)
+	info, err := pc.playerSvc.EnableSkinSync(extractBearer(c), profileID)
+	if err != nil {
+		respondPlayerActionError(c, err, "skin_sync_enable")
+		return
+	}
+	log.Printf("[YGG-BIZ] request_id=%s action=skin_sync_enable account=%d profile=%s skin_sync=%t", c.GetString("request_id"), info.AccountID, info.ProfileID, info.SkinSync)
 	respondOK(c, "Official skin sync enabled", info)
 }
 
-// DisableSkinSync POST /player/skin-sync-disable — skin_sync=0 并清除同步标记。
+// DisableSkinSync POST /player/skin-sync-disable — profile skin_sync=0 并清除同步标记。
 func (pc *PlayerController) DisableSkinSync(c *gin.Context) {
-	bearer := extractBearer(c)
-	info, err := pc.playerSvc.DisableSkinSync(bearer)
-	if err != nil {
-		respondError(c, http.StatusUnauthorized, CodeInvalidCredentials, "invalid or missing bearer token")
+	profileID, perr := optionalProfileID(c)
+	if perr != nil {
+		respondError(c, http.StatusBadRequest, CodeInvalidJSONBody, "invalid request body")
 		return
 	}
-	log.Printf("[YGG-BIZ] request_id=%s action=skin_sync_disable account=%d skin_sync=%t", c.GetString("request_id"), info.AccountID, info.SkinSync)
+	info, err := pc.playerSvc.DisableSkinSync(extractBearer(c), profileID)
+	if err != nil {
+		respondPlayerActionError(c, err, "skin_sync_disable")
+		return
+	}
+	log.Printf("[YGG-BIZ] request_id=%s action=skin_sync_disable account=%d profile=%s skin_sync=%t", c.GetString("request_id"), info.AccountID, info.ProfileID, info.SkinSync)
 	respondOK(c, "Official skin sync disabled", info)
+}
+
+// SetDefaultProfile POST /player/profile/set-default — 选定账号的默认 profile，
+// 其余 profile 的 is_default 置为 no。
+func (pc *PlayerController) SetDefaultProfile(c *gin.Context) {
+	var req struct {
+		ProfileID string `json:"profile_id" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		respondError(c, http.StatusBadRequest, CodeInvalidJSONBody, "profile_id is required")
+		return
+	}
+	info, err := pc.playerSvc.SetDefaultProfile(extractBearer(c), strings.TrimSpace(req.ProfileID))
+	if err != nil {
+		respondPlayerActionError(c, err, "set_default_profile")
+		return
+	}
+	respondOK(c, "default profile updated", info)
 }
 
 // --- Mojang sessionserver / textures 代理 ---

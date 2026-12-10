@@ -131,6 +131,9 @@ func (sc *StartupController) buildDefaultConfig(publicKeyPath, privateKeyPath st
 				"max_texture_file_size":  config.DefaultMaxTextureFileSize,
 				"max_tokens_per_user":    10,
 			},
+			"limits": map[string]interface{}{
+				"max_profiles_per_account": config.DefaultMaxProfilesPerAccount,
+			},
 			"feature_flags": map[string]interface{}{
 				"non_email_login":             true,
 				"legacy_skin_api":             true,

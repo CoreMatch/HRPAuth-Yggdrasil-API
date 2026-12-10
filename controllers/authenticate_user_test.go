@@ -33,8 +33,8 @@ func TestAuthenticateReturnsSelectedProfileUser(t *testing.T) {
 	database.DB = db
 	config.AppConfig = &config.Config{}
 	for _, statement := range []string{
-		`CREATE TABLE accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, core_user_id varchar(32), mojang_uuid varchar(32), password varchar(255), mbe BOOLEAN NOT NULL DEFAULT 0, cbh BOOLEAN NOT NULL DEFAULT 1, skin_sync BOOLEAN NOT NULL DEFAULT 1, skin_sync_mark varchar(128), last_sign_at datetime, created_at datetime, updated_at datetime)`,
-		`CREATE TABLE profiles (id varchar(32) PRIMARY KEY, account_id INTEGER NOT NULL, name varchar(30) NOT NULL UNIQUE, model varchar(16) DEFAULT 'default', created_at datetime, updated_at datetime)`,
+		`CREATE TABLE accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, core_user_id varchar(32), password varchar(255), cbh BOOLEAN NOT NULL DEFAULT 1, register_at datetime, last_sign_at datetime, created_at datetime, updated_at datetime)`,
+		`CREATE TABLE profiles (id varchar(32) PRIMARY KEY, account_id INTEGER NOT NULL, name varchar(30) NOT NULL UNIQUE, model varchar(16) DEFAULT 'default', mojang_uuid varchar(32) UNIQUE, mbe BOOLEAN NOT NULL DEFAULT 0, skin_sync BOOLEAN NOT NULL DEFAULT 1, skin_sync_mark varchar(128), is_default varchar(8) NOT NULL DEFAULT 'no', created_at datetime, updated_at datetime)`,
 		`CREATE TABLE profile_properties (id INTEGER PRIMARY KEY AUTOINCREMENT, profile_id varchar(32), name varchar(255), value text, signature text, delete_when bigint NOT NULL DEFAULT 0)`,
 		`CREATE TABLE tokens (id INTEGER PRIMARY KEY AUTOINCREMENT, access_token varchar(255) UNIQUE, client_token varchar(255), account_id INTEGER, selected_profile_id varchar(32), issued_at bigint, expires_in_days INTEGER, state varchar(32), created_at datetime)`,
 	} {
@@ -52,16 +52,15 @@ func TestAuthenticateReturnsSelectedProfileUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	account := models.Account{Password: string(passwordHash), CBH: false, SkinSync: false, RegisterAt: time.Now()}
+	account := models.Account{Password: string(passwordHash), CBH: false, RegisterAt: time.Now()}
 	if err := db.Create(&account).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Model(&account).Updates(map[string]any{"cbh": false, "skin_sync": false}).Error; err != nil {
+	if err := db.Model(&account).UpdateColumn("cbh", false).Error; err != nil {
 		t.Fatal(err)
 	}
 	account.CBH = false
-	account.SkinSync = false
-	profile := models.Profile{ID: "0123456789abcdef0123456789abcdef", AccountID: account.ID, Name: "LegacyPlayer", Model: "default"}
+	profile := models.Profile{ID: "0123456789abcdef0123456789abcdef", AccountID: account.ID, Name: "LegacyPlayer", Model: "default", IsDefault: "yes"}
 	if err := db.Create(&profile).Error; err != nil {
 		t.Fatal(err)
 	}

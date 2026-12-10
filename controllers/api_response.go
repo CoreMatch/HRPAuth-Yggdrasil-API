@@ -47,6 +47,7 @@ const (
 	CodeProfileAccessDenied            = "profile_access_denied"
 	CodeProfileNameInvalid             = "invalid_profile_name"
 	CodeProfileAlreadyExists           = "profile_already_exists"
+	CodeProfileLimitExceeded           = "profile_limit_exceeded"
 	CodeProfileUUIDConflict            = "profile_uuid_conflict"
 	CodeUsernameInvalid                = "invalid_username"
 	CodeUsernameConflict               = "username_conflict"

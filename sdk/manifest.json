@@ -1,18 +1,31 @@
 {
   "schema_version": 1,
   "name": "yggdrasil-api",
-  "version": "1.0.4",
+  "version": "1.1.0",
   "routes": [
     {
       "path": "/yggdrasil-api",
       "module": "src/pages/YggdrasilApi",
       "title": "Yggdrasil API"
+    },
+    {
+      "path": "/minecraft-profiles",
+      "module": "src/pages/MinecraftProfiles",
+      "title": "Minecraft profiles"
     }
   ],
   "dashboard": [
     {
       "label": "Yggdrasil API",
       "path": "/yggdrasil-api"
+    }
+  ],
+  "contributions": [
+    {
+      "id": "minecraft-profiles",
+      "surface": "dashboard.navigation",
+      "module": "src/dashboard/MinecraftProfilesLink",
+      "label": "Minecraft profiles"
     }
   ],
   "profile_cards": [

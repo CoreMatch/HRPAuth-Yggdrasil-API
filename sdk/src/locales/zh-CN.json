@@ -77,6 +77,12 @@
     "loadFailed": "读取 Profile 状态失败",
     "createFailed": "Profile 创建失败"
   },
+  "minecraftProfiles": {
+    "title": "Minecraft 档案",
+    "default": "默认",
+    "empty": "你还没有 Minecraft 档案。",
+    "loadFailed": "无法加载你的 Minecraft 档案。"
+  },
   "yggdrasil": {
     "intro": "内置 Yggdrasil API 服务 (Zggdrasil) 可用。",
     "serverAddress": "服务器地址",

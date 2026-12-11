@@ -77,6 +77,12 @@
     "loadFailed": "Failed to load profile status",
     "createFailed": "Failed to create profile"
   },
+  "minecraftProfiles": {
+    "title": "Minecraft profiles",
+    "default": "Default",
+    "empty": "You don't have any Minecraft profiles yet.",
+    "loadFailed": "Couldn't load your Minecraft profiles."
+  },
   "yggdrasil": {
     "intro": "Built-in Yggdrasil API service (Zggdrasil) is available.",
     "serverAddress": "Server Address",

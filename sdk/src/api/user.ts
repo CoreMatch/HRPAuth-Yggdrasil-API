@@ -21,6 +21,8 @@ export interface GameProfile {
 
 export type ProfileCreationMode = 'random' | 'custom' | 'mojang';
 
+export const gameProfileEvents = new EventTarget();
+
 function coreAuthHeaders(): Record<string, string> {
   const token = getAuthToken();
   return token ? { Authorization: `Bearer ${token}` } : {};
@@ -74,9 +76,13 @@ export async function createGameProfile(input: {
   uuid?: string;
   username?: string;
 }): Promise<ApiResponse<GameProfile>> {
-  return request<GameProfile>(buildServiceUrl(BackendUrl, `${PLAYER_BASE}/profile`), {
+  const response = await request<GameProfile>(buildServiceUrl(BackendUrl, `${PLAYER_BASE}/profile`), {
     method: 'POST',
     headers: { ...coreAuthHeaders(), 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
   });
+  if (response.success && response.data) {
+    gameProfileEvents.dispatchEvent(new Event('created'));
+  }
+  return response;
 }

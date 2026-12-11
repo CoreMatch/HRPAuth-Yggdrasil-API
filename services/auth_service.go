@@ -417,19 +417,26 @@ type ProfileInfo struct {
 // back to the system default — the first profile in natural `id` order, i.e.
 // the plain MySQL arrangement.
 func (as *AuthService) GetDefaultProfile(accountID int) *models.Profile {
+	profile, _ := as.defaultProfile(accountID)
+	return profile
+}
+
+func (as *AuthService) defaultProfile(accountID int) (*models.Profile, error) {
 	if accountID == 0 {
-		return nil
+		return nil, nil
 	}
 	var profile models.Profile
-	if err := database.DB.Where("account_id = ? AND is_default = ?", accountID, "yes").
-		First(&profile).Error; err == nil {
-		return &profile
+	err := database.DB.Where("account_id = ? AND is_default = ?", accountID, "yes").First(&profile).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		err = database.DB.Where("account_id = ?", accountID).Order("id ASC").First(&profile).Error
 	}
-	if err := database.DB.Where("account_id = ?", accountID).
-		Order("id ASC").First(&profile).Error; err != nil {
-		return nil
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
 	}
-	return &profile
+	if err != nil {
+		return nil, err
+	}
+	return &profile, nil
 }
 
 // ResolveActionProfile picks the profile an operation applies to: the

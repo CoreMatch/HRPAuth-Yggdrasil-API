@@ -89,9 +89,12 @@ func (ps *PlayerService) GetProfile(bearer string) (*GameProfile, error) {
 	if err != nil || user == nil || user.UUID == "" {
 		return nil, ErrCoreTokenInvalid
 	}
+	return ps.GetProfileForCoreUser(user.UUID)
+}
 
+func (ps *PlayerService) GetProfileForCoreUser(uuid string) (*GameProfile, error) {
 	var account models.Account
-	err = database.DB.Where("core_user_id = ?", user.UUID).First(&account).Error
+	err := database.DB.Where("core_user_id = ?", uuid).First(&account).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
@@ -99,9 +102,9 @@ func (ps *PlayerService) GetProfile(bearer string) (*GameProfile, error) {
 		return nil, err
 	}
 
-	profile := ps.authSvc.GetDefaultProfile(account.ID)
-	if profile == nil {
-		return nil, nil
+	profile, err := ps.authSvc.defaultProfile(account.ID)
+	if err != nil || profile == nil {
+		return nil, err
 	}
 	return &GameProfile{ID: profile.ID, Name: profile.Name, Model: profile.Model}, nil
 }

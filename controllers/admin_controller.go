@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"encoding/hex"
 	"errors"
 	"log"
 	"net/http"
@@ -18,14 +19,38 @@ import (
 // relayed through the Armorial core under the /yggdrasil-api prefix.
 type AdminController struct {
 	adminSvc   *services.AdminService
+	playerSvc  *services.PlayerService
 	coreClient *clients.CoreClient
 }
 
 func NewAdminController() *AdminController {
 	return &AdminController{
 		adminSvc:   services.NewAdminService(),
+		playerSvc:  services.NewPlayerService(),
 		coreClient: clients.NewCoreClient(),
 	}
+}
+
+func (ac *AdminController) DefaultProfile(c *gin.Context) {
+	tokenCtx, ok := ac.resolveServiceBearer(c)
+	if !ok {
+		return
+	}
+	if !tokenCtx.HasScope("ops.users.read") {
+		respondError(c, http.StatusForbidden, CodeOAuthInsufficientScope, "insufficient scope")
+		return
+	}
+	uuid := c.Param("uuid")
+	if bytes, err := hex.DecodeString(uuid); err != nil || len(bytes) != 16 {
+		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "invalid Core user UUID")
+		return
+	}
+	profile, err := ac.playerSvc.GetProfileForCoreUser(strings.ToLower(uuid))
+	if err != nil {
+		respondError(c, http.StatusInternalServerError, CodeInternalError, "failed to load profile")
+		return
+	}
+	respondOK(c, "ok", gin.H{"profile": profile})
 }
 
 // resolveServiceBearer resolves the request bearer against the core and

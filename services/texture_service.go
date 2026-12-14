@@ -400,6 +400,11 @@ func (ts *TextureService) RemoveProfileTexture(profileID, textureType string) er
 // returns whether an active binding of that type existed (and was removed);
 // a profile without the texture is not an error.
 func (ts *TextureService) removeProfileTextureTx(tx *gorm.DB, profileID, textureType string) (bool, error) {
+	var profile models.Profile
+	if err := tx.Select("id").Where("id = ?", profileID).First(&profile).Error; err != nil {
+		return false, profileLookupError(err)
+	}
+
 	var existingProp models.ProfileProperty
 	if err := tx.Where("profile_id = ? AND name = ? AND delete_when = 0", profileID, "textures").First(&existingProp).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {

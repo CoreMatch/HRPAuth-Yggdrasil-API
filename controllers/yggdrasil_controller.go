@@ -775,6 +775,10 @@ func (yc *YggdrasilController) UploadTexture(c *gin.Context) {
 	}
 
 	warnings, err := yc.textureService.UploadTexture(accessToken, profileID, textureType, model, fileData)
+	if errors.Is(err, services.ErrActionProfileNotFound) {
+		respondError(c, http.StatusForbidden, CodeProfileAccessDenied, "Forbidden")
+		return
+	}
 	if err != nil {
 		log.Printf("[YGG-BIZ] request_id=%s action=upload_texture profile=%s type=%s size=%d result=failed err=%v status=%d", c.GetString("request_id"), profileID, textureType, len(fileData), err, http.StatusBadRequest)
 		respondError(c, http.StatusBadRequest, CodeTextureUploadFailed, err.Error())
@@ -812,7 +816,12 @@ func (yc *YggdrasilController) DeleteTexture(c *gin.Context) {
 	}
 
 	// Logic to remove texture from profile property
-	if err := yc.textureService.RemoveProfileTexture(profileID, textureType); err != nil {
+	err := yc.textureService.RemoveProfileTexture(profileID, textureType)
+	if errors.Is(err, services.ErrActionProfileNotFound) {
+		respondError(c, http.StatusForbidden, CodeProfileAccessDenied, "Forbidden")
+		return
+	}
+	if err != nil {
 		log.Printf("[YGG-BIZ] request_id=%s action=delete_texture account=%d profile=%s type=%s result=failed err=%v status=%d", c.GetString("request_id"), token.AccountID, profileID, textureType, err, http.StatusInternalServerError)
 		respondError(c, http.StatusInternalServerError, CodeTextureDeleteFailed, err.Error())
 		return

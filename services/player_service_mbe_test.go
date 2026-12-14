@@ -45,8 +45,8 @@ func setupPlayerTestDB(t *testing.T) {
 		)`,
 		`CREATE TABLE profiles (
 			id varchar(32) PRIMARY KEY,
-			account_id INTEGER NOT NULL,
-			name varchar(30) NOT NULL UNIQUE,
+			account_id INTEGER,
+			name varchar(30) UNIQUE,
 			model varchar(16) DEFAULT 'default',
 			mojang_uuid varchar(32) UNIQUE,
 			mbe BOOLEAN NOT NULL DEFAULT 0,
@@ -54,7 +54,8 @@ func setupPlayerTestDB(t *testing.T) {
 			skin_sync_mark varchar(128),
 			is_default varchar(8) NOT NULL DEFAULT 'no',
 			created_at datetime,
-			updated_at datetime
+			updated_at datetime,
+			deleted_at datetime
 		)`,
 		`CREATE TABLE tokens (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,

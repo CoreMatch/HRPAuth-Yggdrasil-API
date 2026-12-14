@@ -29,6 +29,7 @@ import (
 	"github.com/lnb/HRPAuth-Yggdrasil-API/database"
 	"github.com/lnb/HRPAuth-Yggdrasil-API/models"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type TextureService struct{}
@@ -293,6 +294,11 @@ func (ts *TextureService) applyTexture(profileID, textureType, model string, fil
 		return "", nil, err
 	}
 	defer unlock()
+
+	var profile models.Profile
+	if err := database.DB.Select("id").Where("id = ?", profileID).First(&profile).Error; err != nil {
+		return "", nil, profileLookupError(err)
+	}
 
 	hash := ts.CalculateHash(validated.Data)
 
@@ -653,12 +659,20 @@ func (ts *TextureService) CleanupOrphanedTextures() int {
 		return 0
 	}
 
+	if len(orphans) == 0 {
+		return 0
+	}
+
 	var retained []models.ProfileProperty
 	if err := database.DB.Where("name = ? AND (delete_when = 0 OR delete_when > ?)", "textures", now).Find(&retained).Error; err != nil {
 		log.Printf("[TextureCleanup] failed to query retained textures: %v", err)
 		return 0
 	}
-	referenced := make(map[string]bool)
+	referenced, err := libraryTextureReferences()
+	if err != nil {
+		log.Printf("[TextureCleanup] failed to query texture library references: %v", err)
+		return 0
+	}
 	for _, prop := range retained {
 		hashes, err := textureHashes(prop.Value)
 		if err != nil {
@@ -680,9 +694,14 @@ func (ts *TextureService) CleanupOrphanedTextures() int {
 		failed := false
 		for _, hash := range hashes {
 			if !referenced[hash] {
-				if err := ts.DeletePreview(avatarFileName(hash)); err != nil {
-					log.Printf("[TextureCleanup] failed to delete avatar %s: %v", hash, err)
-					failed = true
+				for _, file := range []string{avatarFileName(hash), hash + "_skin.webp", hash + "_cape.webp"} {
+					if err := ts.DeletePreview(file); err != nil {
+						log.Printf("[TextureCleanup] failed to delete preview %s: %v", file, err)
+						failed = true
+						break
+					}
+				}
+				if failed {
 					break
 				}
 				if err := ts.DeleteTexture(hash); err != nil {
@@ -703,6 +722,29 @@ func (ts *TextureService) CleanupOrphanedTextures() int {
 	}
 
 	return deleted
+}
+
+// HASkinLib can share these files with Yggdrasil in the same database-backed
+// deployment. Discover its skin and cape tables even with custom prefixes.
+func libraryTextureReferences() (map[string]bool, error) {
+	references := make(map[string]bool)
+	tables, err := database.DB.Migrator().GetTables()
+	if err != nil {
+		return nil, err
+	}
+	for _, table := range tables {
+		if !strings.HasSuffix(table, "texture_list_skin") && !strings.HasSuffix(table, "texture_list_cape") {
+			continue
+		}
+		var hashes []string
+		if err := database.DB.Table("?", clause.Table{Name: table}).Distinct().Pluck("hash", &hashes).Error; err != nil {
+			return nil, err
+		}
+		for _, hash := range hashes {
+			references[strings.ToLower(hash)] = true
+		}
+	}
+	return references, nil
 }
 
 func (ts *TextureService) GetTextureByHash(hash string) ([]byte, string, error) {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/lnb/HRPAuth-Yggdrasil-API/models"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var ErrMigrationOwnership = errors.New("migration resource ownership is not verifiable")
@@ -47,7 +48,7 @@ func (c *MigrationCoordinator) provisionLocalResources(ctx context.Context, jour
 		return err
 	}
 	var existingProfile models.Profile
-	if err := db.Where("id = ?", request.Metadata.ProfileUUID).First(&existingProfile).Error; err == nil {
+	if err := db.Unscoped().Where("id = ?", request.Metadata.ProfileUUID).First(&existingProfile).Error; err == nil {
 		return migrationError("migration_profile_conflict", "profile_create", errors.New("profile ID already exists"))
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return migrationError("migration_commit_failed", "profile_create", err)
@@ -75,7 +76,7 @@ func (c *MigrationCoordinator) provisionLocalResources(ctx context.Context, jour
 			return err
 		}
 		var conflictProfile models.Profile
-		if err := tx.Where("id = ?", request.Metadata.ProfileUUID).First(&conflictProfile).Error; err == nil {
+		if err := tx.Unscoped().Where("id = ?", request.Metadata.ProfileUUID).First(&conflictProfile).Error; err == nil {
 			return migrationError("migration_profile_conflict", "profile_create", errors.New("profile ID appeared during provisioning"))
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
@@ -142,7 +143,7 @@ func (c *MigrationCoordinator) ensureOwnedProfile(ctx context.Context, journal *
 				return err
 			}
 			var conflict models.Profile
-			if err := tx.Where("id = ?", profile.ID).First(&conflict).Error; err == nil {
+			if err := tx.Unscoped().Where("id = ?", profile.ID).First(&conflict).Error; err == nil {
 				return migrationError("migration_profile_conflict", "profile_create", errors.New("profile ID appeared during provisioning"))
 			} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
@@ -175,7 +176,7 @@ func (c *MigrationCoordinator) ensureOwnedProfile(ctx context.Context, journal *
 		return migrationError("migration_target_not_empty", "profile_create", errors.New("journal-owned profile was modified"))
 	}
 	var profileCount int64
-	if err := db.Model(&models.Profile{}).Where("account_id = ?", account.ID).Count(&profileCount).Error; err != nil {
+	if err := db.Unscoped().Model(&models.Profile{}).Where("account_id = ?", account.ID).Count(&profileCount).Error; err != nil {
 		return migrationError("migration_commit_failed", "profile_create", err)
 	}
 	if profileCount != 1 {
@@ -192,7 +193,7 @@ func (c *MigrationCoordinator) ensureProfileNameAvailable(ctx context.Context, n
 }
 
 func ensureProfileNameAvailableTx(db *gorm.DB, name, exceptID string) error {
-	query := db.Model(&models.Profile{}).Where("LOWER(name) = LOWER(?)", name)
+	query := db.Unscoped().Model(&models.Profile{}).Where("LOWER(name) = LOWER(?)", name)
 	if exceptID != "" {
 		query = query.Where("id <> ?", exceptID)
 	}
@@ -281,7 +282,7 @@ func (c *MigrationCoordinator) compensateLocalResources(ctx context.Context, jou
 		accountID := *journal.AccountID
 		var account models.Account
 		accountExists := true
-		if err := tx.Where("id = ?", accountID).First(&account).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", accountID).First(&account).Error; err != nil {
 			if !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
 			}
@@ -292,13 +293,13 @@ func (c *MigrationCoordinator) compensateLocalResources(ctx context.Context, jou
 		}
 		var profile models.Profile
 		profileExists := false
-		if err := tx.Where("id = ? AND account_id = ?", journal.ProfileID, accountID).First(&profile).Error; err != nil {
+		if err := tx.Unscoped().Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", journal.ProfileID).First(&profile).Error; err != nil {
 			if !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
 			}
 		} else {
 			profileExists = true
-			if profile.Name != journal.ProfileName || profile.Model != request.Metadata.ProfileModel || !migrationProfileUnmodified(profile) {
+			if profile.AccountID != int(accountID) || profile.DeletedAt.Valid || profile.Name != journal.ProfileName || profile.Model != request.Metadata.ProfileModel || !migrationProfileUnmodified(profile) {
 				return fmt.Errorf("%w: journal-owned profile was modified", ErrMigrationOwnership)
 			}
 		}
@@ -309,7 +310,7 @@ func (c *MigrationCoordinator) compensateLocalResources(ctx context.Context, jou
 		}
 		if accountExists {
 			var profileCount int64
-			if err := tx.Model(&models.Profile{}).Where("account_id = ?", accountID).Count(&profileCount).Error; err != nil {
+			if err := tx.Unscoped().Model(&models.Profile{}).Where("account_id = ?", accountID).Count(&profileCount).Error; err != nil {
 				return err
 			}
 			if profileCount > 1 {
@@ -323,7 +324,7 @@ func (c *MigrationCoordinator) compensateLocalResources(ctx context.Context, jou
 			if err := tx.Where("profile_id = ?", journal.ProfileID).Delete(&models.ProfileProperty{}).Error; err != nil {
 				return err
 			}
-			if err := tx.Where("id = ? AND account_id = ?", journal.ProfileID, accountID).Delete(&models.Profile{}).Error; err != nil {
+			if err := tx.Unscoped().Where("id = ? AND account_id = ?", journal.ProfileID, accountID).Delete(&models.Profile{}).Error; err != nil {
 				return err
 			}
 		}

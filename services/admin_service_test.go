@@ -53,7 +53,8 @@ func setupAdminTestDB(t *testing.T) {
 			skin_sync_mark varchar(128),
 			is_default varchar(8) NOT NULL DEFAULT 'no',
 			created_at datetime,
-			updated_at datetime
+			updated_at datetime,
+			deleted_at datetime
 		)`,
 	} {
 		if err := db.Exec(stmt).Error; err != nil {

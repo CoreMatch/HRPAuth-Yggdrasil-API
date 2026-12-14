@@ -152,10 +152,12 @@ func main() {
 
 	go func() {
 		textureService := services.NewTextureService()
+		services.PurgeDeletedProfiles()
 		textureService.CleanupOrphanedTextures()
 		ticker := time.NewTicker(time.Hour)
 		defer ticker.Stop()
 		for range ticker.C {
+			services.PurgeDeletedProfiles()
 			textureService.CleanupOrphanedTextures()
 		}
 	}()
@@ -207,6 +209,9 @@ func main() {
 		player.GET("/profile", playerCtrl.GetGameProfile)
 		player.POST("/profile", playerCtrl.CreateGameProfile)
 		player.POST("/profile/set-default", playerCtrl.SetDefaultProfile)
+		player.GET("/profiles", playerCtrl.ListProfiles)
+		player.DELETE("/profiles/:profile_id", playerCtrl.ScheduleProfileDeletion)
+		player.POST("/profiles/:profile_id/restore", playerCtrl.RestoreProfile)
 		player.POST("/mojang-bind-enable", playerCtrl.EnableMojangBind)
 		player.POST("/mojang-bind-disable", playerCtrl.DisableMojangBind)
 		player.POST("/skin-sync-enable", playerCtrl.EnableSkinSync)

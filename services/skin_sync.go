@@ -344,6 +344,18 @@ func (ss *SkinSyncService) applySkin(profiles []models.Profile, skinData []byte,
 	}
 	defer unlock()
 
+	ids := make([]string, 0, len(profiles))
+	for _, profile := range profiles {
+		ids = append(ids, profile.ID)
+	}
+	var active []models.Profile
+	if err := database.DB.Select("id").Where("id IN ?", ids).Find(&active).Error; err != nil {
+		return err
+	}
+	if len(active) == 0 {
+		return nil
+	}
+
 	hash := ss.textureSvc.CalculateHash(skinData)
 	if err := ss.textureSvc.SaveTexture(skinData, hash); err != nil {
 		return err
@@ -360,7 +372,7 @@ func (ss *SkinSyncService) applySkin(profiles []models.Profile, skinData []byte,
 	}
 
 	textureURL := ss.textureSvc.GetEffectiveCallbackURL() + "/textures/" + hash
-	for _, profile := range profiles {
+	for _, profile := range active {
 		if err := ss.textureSvc.UpdateProfileTexture(profile.ID, "skin", textureURL, model); err != nil {
 			return err
 		}

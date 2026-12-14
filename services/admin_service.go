@@ -126,7 +126,7 @@ func (as *AdminService) ForceBindTransfer(sourceAccountID int, targetCoreUserID,
 				if err := tx.Delete(&models.Account{}, sourceAccountID).Error; err != nil {
 					return err
 				}
-				if err := tx.Where("account_id = ?", sourceAccountID).Delete(&models.Profile{}).Error; err != nil {
+				if err := tx.Unscoped().Where("account_id = ?", sourceAccountID).Delete(&models.Profile{}).Error; err != nil {
 					return err
 				}
 				targetProfile = models.Profile{
@@ -163,7 +163,7 @@ func (as *AdminService) ForceBindTransfer(sourceAccountID int, targetCoreUserID,
 		if err := tx.Delete(&models.Account{}, sourceAccountID).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("account_id = ?", sourceAccountID).Delete(&models.Profile{}).Error; err != nil {
+		if err := tx.Unscoped().Where("account_id = ?", sourceAccountID).Delete(&models.Profile{}).Error; err != nil {
 			return err
 		}
 

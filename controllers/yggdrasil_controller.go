@@ -333,7 +333,10 @@ func (yc *YggdrasilController) Refresh(c *gin.Context) {
 
 	expiresInDays := config.AppConfig.Yggdrasil.Security.TokenExpiryDays
 	yc.authService.MarkOtherClientTokensTemporarilyInvalid(token.AccountID, req.ClientToken)
-	yc.authService.CreateToken(newAccessToken, req.ClientToken, token.AccountID, selectedProfile.ID, expiresInDays)
+	if !yc.authService.CreateToken(newAccessToken, req.ClientToken, token.AccountID, selectedProfile.ID, expiresInDays) {
+		sendYggdrasilError(c, "ForbiddenOperationException", "Failed to create session. Please try again.", http.StatusForbidden)
+		return
+	}
 
 	response := gin.H{
 		"accessToken":     newAccessToken,
@@ -465,7 +468,7 @@ func (yc *YggdrasilController) HasJoined(c *gin.Context) {
 	}
 
 	session := yc.authService.GetSessionByProfileAndServer(username, serverID)
-	if session == nil {
+	if session == nil || session.ProfileID != profile.ID {
 		log.Printf("[YGG-BIZ] request_id=%s action=hasJoined username=%s server=%s result=no_session status=%d", c.GetString("request_id"), username, serverID, http.StatusNoContent)
 		c.Status(http.StatusNoContent)
 		return

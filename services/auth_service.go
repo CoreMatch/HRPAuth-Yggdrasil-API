@@ -16,6 +16,7 @@ import (
 	"github.com/lnb/HRPAuth-Yggdrasil-API/redis"
 	"github.com/lnb/HRPAuth-Yggdrasil-API/utils"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type AuthService struct {
@@ -187,6 +188,15 @@ func (as *AuthService) ProxyRegister(username, password, mojangUUID string) (*mo
 	mojangUUID = utils.NormalizeMojangUUID(mojangUUID)
 	if !utils.IsValidMojangUUID(mojangUUID) {
 		return nil, nil, ErrInvalidMojangUUID
+	}
+
+	var unavailable models.Profile
+	if err := database.DB.Unscoped().Where(
+		"deleted_at IS NOT NULL AND (id = ? OR mojang_uuid = ?)", mojangUUID, mojangUUID,
+	).First(&unavailable).Error; err == nil {
+		return nil, nil, ErrUsernameAlreadyBound
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil, err
 	}
 
 	if account, profile, err := as.findProxyProfile(mojangUUID); !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -365,15 +375,27 @@ func (as *AuthService) syncProfileNameToUsername(accountID int, username string)
 }
 
 func (as *AuthService) DeleteAccount(coreUserID string) error {
-	var account models.Account
-	if err := database.DB.Where("core_user_id = ?", coreUserID).First(&account).Error; err != nil {
-		return nil // Already gone
-	}
-
 	return database.DB.Transaction(func(tx *gorm.DB) error {
-		// Cascade deletion is handled by DB constraints (ON DELETE CASCADE),
-		// but we can also manually delete for safety if needed.
-		// Profiles, Tokens, Sessions, ProfileKeys are all linked to Account.
+		var account models.Account
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("core_user_id = ?", coreUserID).First(&account).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+
+		// Let the profile worker retain UUID reservations and queue file cleanup
+		// before the account's foreign keys can cascade through pending profiles.
+		var pending int64
+		if err := tx.Unscoped().Model(&models.Profile{}).
+			Where("account_id = ? AND deleted_at IS NOT NULL", account.ID).Count(&pending).Error; err != nil {
+			return err
+		}
+		if pending > 0 {
+			return nil
+		}
 		return tx.Delete(&account).Error
 	})
 }
@@ -500,9 +522,20 @@ func (as *AuthService) CreateToken(accessToken, clientToken string, accountID in
 		ExpiresInDays:     expiresInDays,
 		State:             "valid",
 	}
-	result := database.DB.Create(&token)
-	if result.Error != nil {
-		log.Printf("[YGG-SVC] action=create_token account=%d profile=%s result=failed err=%v", accountID, profileID, result.Error)
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		if err := lockProfileAccount(tx, accountID); err != nil {
+			return err
+		}
+
+		var profile models.Profile
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND account_id = ?", profileID, accountID).First(&profile).Error; err != nil {
+			return err
+		}
+		return tx.Create(&token).Error
+	})
+	if err != nil {
+		log.Printf("[YGG-SVC] action=create_token account=%d profile=%s result=failed err=%v", accountID, profileID, err)
 		return false
 	}
 	log.Printf("[YGG-SVC] action=create_token account=%d profile=%s token_id=%d access_token=%s", accountID, profileID, token.ID, maskTokenShort(accessToken))
@@ -725,49 +758,50 @@ func (as *AuthService) IsProfileOwnedByAccount(profileID string, accountID int) 
 }
 
 func (as *AuthService) CreateSession(profileID, serverID, ip string) bool {
-	var existingSession models.Session
-	result := database.DB.
-		Where("profile_id = ? AND server_id = ?", profileID, serverID).
-		First(&existingSession)
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		var profile models.Profile
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ?", profileID).First(&profile).Error; err != nil {
+			return err
+		}
 
-	if result.Error == nil {
-		existingSession.IP = ip
-		existingSession.ExpiresAt = time.Now().Add(time.Duration(config.AppConfig.Yggdrasil.Security.SessionExpirySeconds) * time.Second)
-		ok := database.DB.Save(&existingSession).Error == nil
-		log.Printf("[YGG-SVC] action=create_session profile=%s server=%s ip=%s mode=renew expires_at=%s result=%t", profileID, serverID, ip, existingSession.ExpiresAt.Format("2006-01-02 15:04:05"), ok)
-		return ok
+		var session models.Session
+		err := tx.Where("profile_id = ? AND server_id = ?", profileID, serverID).First(&session).Error
+		expiresAt := time.Now().Add(time.Duration(config.AppConfig.Yggdrasil.Security.SessionExpirySeconds) * time.Second)
+		switch {
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			return tx.Create(&models.Session{
+				ProfileID: profileID, ServerID: serverID, IP: ip, ExpiresAt: expiresAt,
+			}).Error
+		case err != nil:
+			return err
+		default:
+			return tx.Model(&session).Updates(map[string]any{"ip": ip, "expires_at": expiresAt}).Error
+		}
+	})
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		log.Printf("[YGG-SVC] action=create_session profile=%s server=%s result=failed err=%v", profileID, serverID, err)
 	}
-
-	session := models.Session{
-		ProfileID: profileID,
-		ServerID:  serverID,
-		IP:        ip,
-		ExpiresAt: time.Now().Add(time.Duration(config.AppConfig.Yggdrasil.Security.SessionExpirySeconds) * time.Second),
-	}
-	err := database.DB.Create(&session).Error
-	ok := err == nil
-	log.Printf("[YGG-SVC] action=create_session profile=%s server=%s ip=%s mode=new expires_at=%s result=%t err=%v", profileID, serverID, ip, session.ExpiresAt.Format("2006-01-02 15:04:05"), ok, err)
-	return ok
+	return err == nil
 }
 
 func (as *AuthService) GetSessionByProfileAndServer(profileName, serverID string) *models.Session {
-	var profile models.Profile
-	if err := database.DB.Where("name = ?", profileName).First(&profile).Error; err != nil {
-		return nil
-	}
-
 	var session models.Session
-	result := database.DB.
-		Where("profile_id = ? AND server_id = ?", profile.ID, serverID).
-		First(&session)
-
-	if result.Error != nil {
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		var profile models.Profile
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("name = ?", profileName).First(&profile).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("profile_id = ? AND server_id = ?", profile.ID, serverID).First(&session).Error; err != nil {
+			return err
+		}
+		session.ExpiresAt = time.Now().Add(time.Duration(config.AppConfig.Yggdrasil.Security.SessionExpirySeconds) * time.Second)
+		return tx.Model(&session).Update("expires_at", session.ExpiresAt).Error
+	})
+	if err != nil {
 		return nil
 	}
-
-	session.ExpiresAt = time.Now().Add(time.Duration(config.AppConfig.Yggdrasil.Security.SessionExpirySeconds) * time.Second)
-	database.DB.Save(&session)
-
 	return &session
 }
 

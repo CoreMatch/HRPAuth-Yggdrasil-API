@@ -27,7 +27,7 @@ import (
 var ErrSkinAvatarNotFound = errors.New("skin avatar not found")
 var acquireTextureStorageLock = lockTextureStorage
 
-// The MySQL advisory lock coordinates writers and cleanup across service instances.
+// The MySQL advisory lock coordinates Yggdrasil cleanup and HASkinLib uploads.
 func lockTextureStorage() (func(), error) {
 	db, err := database.DB.DB()
 	if err != nil {
@@ -39,7 +39,7 @@ func lockTextureStorage() (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	sum := sha256.Sum256([]byte(config.AppConfig.Database.DBName + ":" + config.AppConfig.Database.TablePrefix))
+	sum := sha256.Sum256([]byte(config.AppConfig.Database.DBName))
 	name := fmt.Sprintf("ygg-textures-%x", sum[:20])
 	var acquired sql.NullInt64
 	if err := conn.QueryRowContext(ctx, "SELECT GET_LOCK(?, 30)", name).Scan(&acquired); err != nil || !acquired.Valid || acquired.Int64 != 1 {
@@ -152,6 +152,14 @@ func (ts *TextureService) GetProfileSkinAvatar(profileID string) ([]byte, error)
 		return nil, err
 	}
 	defer unlock()
+	var profile models.Profile
+	if err := database.DB.Select("id").Where("id = ?", profileID).First(&profile).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrSkinAvatarNotFound
+		}
+		return nil, err
+	}
+
 	var prop models.ProfileProperty
 	if err := database.DB.Where("profile_id = ? AND name = ? AND delete_when = 0", profileID, "textures").First(&prop).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {

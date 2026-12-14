@@ -44,6 +44,7 @@ const (
 	CodeTextureReadFailed              = "texture_read_failed"
 	CodeTextureFetchFailed             = "texture_fetch_failed"
 	CodeProfileNotFound                = "profile_not_found"
+	CodeProfileDeletionExpired         = "profile_deletion_expired"
 	CodeProfileAccessDenied            = "profile_access_denied"
 	CodeProfileNameInvalid             = "invalid_profile_name"
 	CodeProfileAlreadyExists           = "profile_already_exists"

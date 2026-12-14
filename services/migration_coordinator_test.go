@@ -236,7 +236,7 @@ func setupMigrationCoordinator(t *testing.T) (*MigrationCoordinator, *coordinato
 	})
 	for _, ddl := range []string{
 		`CREATE TABLE accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, core_user_id TEXT UNIQUE, password TEXT, cbh INTEGER DEFAULT 1, register_at DATETIME, created_at DATETIME, last_sign_at DATETIME, updated_at DATETIME)`,
-		`CREATE TABLE profiles (id TEXT PRIMARY KEY, account_id INTEGER, name TEXT, model TEXT, mojang_uuid TEXT UNIQUE, mbe INTEGER DEFAULT 0, skin_sync INTEGER DEFAULT 1, skin_sync_mark TEXT, is_default TEXT DEFAULT 'no', created_at DATETIME, updated_at DATETIME)`,
+		`CREATE TABLE profiles (id TEXT PRIMARY KEY, account_id INTEGER, name TEXT, model TEXT, mojang_uuid TEXT UNIQUE, mbe INTEGER DEFAULT 0, skin_sync INTEGER DEFAULT 1, skin_sync_mark TEXT, is_default TEXT DEFAULT 'no', created_at DATETIME, updated_at DATETIME, deleted_at datetime)`,
 		`CREATE TABLE profile_properties (id INTEGER PRIMARY KEY AUTOINCREMENT, profile_id TEXT, name TEXT, value TEXT, signature TEXT, delete_when INTEGER DEFAULT 0)`,
 		`CREATE TABLE tokens (id INTEGER PRIMARY KEY AUTOINCREMENT, access_token TEXT UNIQUE, client_token TEXT, account_id INTEGER, selected_profile_id TEXT, issued_at INTEGER, expires_in_days INTEGER, state TEXT, created_at DATETIME)`,
 		`CREATE TABLE migration_journal (migration_id TEXT PRIMARY KEY, digest TEXT, status TEXT, stage TEXT, failure_code TEXT, core_uid TEXT, core_uuid TEXT, core_created INTEGER, account_id INTEGER, profile_id TEXT, profile_name TEXT, committed_at DATETIME, rolled_back_at DATETIME, created_at DATETIME, updated_at DATETIME)`,

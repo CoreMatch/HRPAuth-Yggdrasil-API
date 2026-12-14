@@ -103,9 +103,14 @@ func setupTextureTest(t *testing.T) *TextureService {
 	if err := db.AutoMigrate(&models.ProfileProperty{}); err != nil {
 		t.Fatal(err)
 	}
+	profiles := models.Profile{}.TableName()
+	if err := db.Exec("CREATE TABLE `" + profiles + "` (id varchar(32) PRIMARY KEY, deleted_at datetime)").Error; err != nil {
+		t.Fatal(err)
+	}
+
 	t.Cleanup(func() {
 		if dsn != "" {
-			if err := db.Migrator().DropTable(&models.ProfileProperty{}); err != nil {
+			if err := db.Migrator().DropTable(&models.ProfileProperty{}, &models.Profile{}); err != nil {
 				t.Errorf("failed to remove test table: %v", err)
 			}
 		}
@@ -127,6 +132,11 @@ func textureProperty(t *testing.T, profile string, deleteWhen int64, textures ma
 
 func TestRemoveSkinAndCleanupSharedTexture(t *testing.T) {
 	ts := setupTextureTest(t)
+	if err := database.DB.Table(models.Profile{}.TableName()).
+		Create([]map[string]any{{"id": "first"}, {"id": "second"}}).Error; err != nil {
+		t.Fatal(err)
+	}
+
 	skin := testSkin(t, 64, 64)
 	hash := ts.CalculateHash(skin)
 	if err := ts.SaveTexture(skin, hash); err != nil {
@@ -211,6 +221,10 @@ func TestExistingSkinAvatarIsGeneratedOnFirstAccess(t *testing.T) {
 	skin := testSkin(t, 64, 32)
 	hash := ts.CalculateHash(skin)
 	if err := ts.SaveTexture(skin, hash); err != nil {
+		t.Fatal(err)
+	}
+	profiles := models.Profile{}.TableName()
+	if err := database.DB.Table(profiles).Create(map[string]any{"id": "existing"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	prop := textureProperty(t, "existing", 0, map[string]models.TextureInfo{

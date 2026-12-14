@@ -156,7 +156,7 @@ func (ps *PlayerService) CreateProfile(bearer, profileID, profileName string) (*
 
 		var existing models.Profile
 		var count int64
-		if err := tx.Model(&models.Profile{}).
+		if err := tx.Unscoped().Model(&models.Profile{}).
 			Where("account_id = ?", lockedAccount.ID).Count(&count).Error; err != nil {
 			return err
 		}
@@ -171,7 +171,7 @@ func (ps *PlayerService) CreateProfile(bearer, profileID, profileName string) (*
 
 		if profileName != "" {
 			var uuidOwner models.Profile
-			err := tx.Where("mojang_uuid = ?", profileID).First(&uuidOwner).Error
+			err := tx.Unscoped().Where("mojang_uuid = ?", profileID).First(&uuidOwner).Error
 			if err == nil {
 				return ErrProfileUUIDConflict
 			} else if !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -179,12 +179,12 @@ func (ps *PlayerService) CreateProfile(bearer, profileID, profileName string) (*
 			}
 		}
 
-		if err := tx.Where("id = ?", profileID).First(&existing).Error; err == nil {
+		if err := tx.Unscoped().Where("id = ?", profileID).First(&existing).Error; err == nil {
 			return ErrProfileUUIDConflict
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		if err := tx.Where("name = ?", profileName).First(&existing).Error; err == nil {
+		if err := tx.Unscoped().Where("name = ?", profileName).First(&existing).Error; err == nil {
 			return ErrProfileNameConflict
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
@@ -198,7 +198,11 @@ func (ps *PlayerService) CreateProfile(bearer, profileID, profileName string) (*
 			IsDefault: "no",
 		}
 		// 账号的第一个 profile 即系统默认 (is_default=yes)。
-		if count == 0 {
+		var activeCount int64
+		if err := tx.Model(&models.Profile{}).Where("account_id = ?", lockedAccount.ID).Count(&activeCount).Error; err != nil {
+			return err
+		}
+		if activeCount == 0 {
 			profile.IsDefault = "yes"
 		}
 		return tx.Create(&profile).Error
@@ -385,24 +389,28 @@ func (ps *PlayerService) SetDefaultProfile(bearer, profileID string) (*PlayerInf
 	if profileID == "" {
 		return nil, ErrActionProfileNotFound
 	}
-	target := ps.authSvc.ResolveActionProfile(account.ID, profileID)
-	if target == nil {
-		return nil, ErrActionProfileNotFound
-	}
+	var target models.Profile
 	err = database.DB.Transaction(func(tx *gorm.DB) error {
+		if err := lockProfileAccount(tx, account.ID); err != nil {
+			return err
+		}
+		if err := tx.Where("id = ? AND account_id = ?", profileID, account.ID).First(&target).Error; err != nil {
+			return profileLookupError(err)
+		}
+		if target.IsDefault == "yes" {
+			return nil
+		}
 		if err := tx.Model(&models.Profile{}).
 			Where("account_id = ? AND is_default = ?", account.ID, "yes").
 			Update("is_default", "no").Error; err != nil {
 			return err
 		}
-		return tx.Model(&models.Profile{}).
-			Where("id = ? AND account_id = ?", target.ID, account.ID).
-			Update("is_default", "yes").Error
+		return tx.Model(&target).Update("is_default", "yes").Error
 	})
 	if err != nil {
 		return nil, err
 	}
 	target.IsDefault = "yes"
 	log.Printf("[YGG-PLAYER] action=set_default_profile account=%d profile=%s", account.ID, target.ID)
-	return playerInfoFor(account, target), nil
+	return playerInfoFor(account, &target), nil
 }

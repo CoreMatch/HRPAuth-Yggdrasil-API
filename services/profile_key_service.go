@@ -15,6 +15,8 @@ import (
 	"github.com/lnb/HRPAuth-Yggdrasil-API/config"
 	"github.com/lnb/HRPAuth-Yggdrasil-API/database"
 	"github.com/lnb/HRPAuth-Yggdrasil-API/models"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const (
@@ -64,30 +66,38 @@ func (ps *ProfileKeyService) IssueOrRotate(profileID string, forceRotate bool) (
 		return nil, fmt.Errorf("profile id required")
 	}
 
-	now := time.Now()
+	var issued *IssuedProfileKey
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		var profile models.Profile
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ?", profileID).First(&profile).Error; err != nil {
+			return profileLookupError(err)
+		}
+		now := time.Now()
 
-	if !forceRotate {
-		var existing models.ProfileKey
-		err := database.DB.Where("profile_id = ?", profileID).First(&existing).Error
-		if err == nil {
-			if existing.ExpiresAt.After(now.Add(profileKeyRefresh)) {
-				return &IssuedProfileKey{
+		if !forceRotate {
+			var existing models.ProfileKey
+			err := tx.Where("profile_id = ?", profileID).First(&existing).Error
+			if err == nil && existing.ExpiresAt.After(now.Add(profileKeyRefresh)) {
+				issued = &IssuedProfileKey{
 					PublicKey:          existing.PublicKey,
 					PrivateKey:         existing.PrivateKey,
 					PublicKeySignature: existing.PublicKeySignature,
 					ExpiresAt:          existing.ExpiresAt,
 					RefreshedAfter:     existing.RefreshedAfter,
-				}, nil
+				}
+				return nil
 			}
 		}
-	}
 
-	issued, err := ps.generateAndSign(now)
+		var err error
+		issued, err = ps.generateAndSign(now)
+		if err != nil {
+			return err
+		}
+		return ps.persist(tx, profileID, issued)
+	})
 	if err != nil {
-		return nil, err
-	}
-
-	if err := ps.persist(profileID, issued); err != nil {
 		return nil, err
 	}
 	return issued, nil
@@ -151,7 +161,7 @@ func (ps *ProfileKeyService) signPublicKey(expiresAt time.Time, publicKeyPEM []b
 	return base64.StdEncoding.EncodeToString(signature), nil
 }
 
-func (ps *ProfileKeyService) persist(profileID string, issued *IssuedProfileKey) error {
+func (ps *ProfileKeyService) persist(tx *gorm.DB, profileID string, issued *IssuedProfileKey) error {
 	row := models.ProfileKey{
 		ProfileID:          profileID,
 		PublicKey:          issued.PublicKey,
@@ -161,14 +171,14 @@ func (ps *ProfileKeyService) persist(profileID string, issued *IssuedProfileKey)
 		RefreshedAfter:     issued.RefreshedAfter,
 	}
 
-	err := database.DB.Where("profile_id = ?", profileID).
+	err := tx.Where("profile_id = ?", profileID).
 		Assign(row).
 		FirstOrCreate(&models.ProfileKey{ProfileID: profileID}).Error
 	if err != nil {
 		return fmt.Errorf("failed to persist profile key: %v", err)
 	}
 
-	return database.DB.Model(&models.ProfileKey{}).
+	return tx.Model(&models.ProfileKey{}).
 		Where("profile_id = ?", profileID).
 		Updates(map[string]interface{}{
 			"public_key":           issued.PublicKey,

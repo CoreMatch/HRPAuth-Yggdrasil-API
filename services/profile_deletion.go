@@ -43,7 +43,7 @@ func (ps *PlayerService) ListProfiles(bearer string) ([]ManagedProfile, error) {
 	var profiles []models.Profile
 	accountID := database.DB.Model(&models.Account{}).Select("id").Where("core_user_id = ?", user.UUID)
 	if err := database.DB.Unscoped().Where("account_id = (?)", accountID).
-		Order("deleted_at ASC, is_default DESC, id ASC").Find(&profiles).Error; err != nil {
+		Order("deleted_at ASC, CASE WHEN is_default = 'yes' THEN 0 ELSE 1 END, id ASC").Find(&profiles).Error; err != nil {
 		return nil, err
 	}
 	result := make([]ManagedProfile, 0, len(profiles))
@@ -110,7 +110,7 @@ func (ps *PlayerService) SetProfileDeletion(bearer, profileID string, deleting b
 		}
 
 		var active models.Profile
-		if err := tx.Where("account_id = ?", account.ID).Order("is_default DESC, id ASC").First(&active).Error; err != nil {
+		if err := tx.Where("account_id = ?", account.ID).Order("CASE WHEN is_default = 'yes' THEN 0 ELSE 1 END, id ASC").First(&active).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return nil
 			}

@@ -5,7 +5,7 @@
 Feature flags for the Yggdrasil protocol layer, corresponding to `yggdrasil.feature_flags.*` configuration items. Since the 2026-10 service split, these flags live in the configuration of the [`HRPAuth-Yggdrasil-API`](https://github.com/CoreMatch/HRPAuth-Yggdrasil-API) service.
 
 > For HRPAuth's own switches (`security.*`), see
-> [HRPAuth Configuration](https://wiki.mcnb.dev/projects/hrpauth/configuration) in the Wiki.
+> [Armorial deployment configuration](https://wiki.mcnb.dev/deploy/armorial#配置项表) in the Wiki.
 
 | Configuration Item | Default | Description |
 |--------------------|---------|-------------|

@@ -5,7 +5,7 @@ This SDK package provides the Yggdrasil-related management interfaces for the Ar
 ## Features
 
 - **Mojang Binding**: Manage Mojang account binding for username-based authentication.
-- **Game Profile**: Create one game profile with a random UUID, a custom UUID, or a UUID looked up from a premium Minecraft username.
+- **Game Profile**: Create game profiles with a random UUID, a custom UUID, or a UUID looked up from a premium Minecraft username.
 - **Texture Management**: Direct upload and management of player skins and capes.
 
 ## Integration
@@ -14,4 +14,4 @@ This package is designed to be aggregated by `HA-WebUI-SDKHandler`. It relies on
 
 ## Routes
 
-For the currently declared routes and profile cards, see [`manifest.json`](manifest.json). The mounting contract — how routes, dashboard entries and profile cards are aggregated into the host WebUI at build time — is defined in the Armorial API Contracts [`docs/dev/HRPAuth/sdk-package.md`](https://github.com/CoreMatch/MC-Contract/blob/main/docs/dev/HRPAuth/sdk-package.md).
+The current [manifest](manifest.json) declares schema version 1 and package version 1.1.0. It lists the routes and profile cards mounted into the host WebUI. See the [Armorial Core SDK package guide](https://github.com/CoreMatch/Armorial-Core/blob/main/knowledge/0012-sdk-package-contract.md) for build-time aggregation and the [Armorial Core OpenAPI](https://github.com/CoreMatch/MC-Contract/blob/main/docs/api/openapi/hrpauth-business.yaml) for the package upload and download interface.

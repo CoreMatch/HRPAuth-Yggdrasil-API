@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { Box, Card, CardContent, Grid, Button, Typography } from "@mui/material";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import { useSdkTranslation } from '../hooks/useSdkTranslation';
-import { getRealBackendUrl, buildServiceUrl } from '../utils/proxy';
+import { getCachedRealBackendUrl, getRealBackendUrl, buildServiceUrl } from '../utils/proxy';
 
 function CodeBlock({ children }: { children: string }) {
   return (
@@ -27,7 +27,7 @@ function CodeBlock({ children }: { children: string }) {
 
 export default function YggdrasilApi() {
   const { t } = useSdkTranslation();
-  const [baseUrl, setBaseUrl] = useState('');
+  const [baseUrl, setBaseUrl] = useState(() => buildServiceUrl(getCachedRealBackendUrl(), '').replace(/\/$/, ''));
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, Button, Card, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
+  Alert, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
   List, ListItem, ListItemText, Stack, Typography,
 } from '@mui/material';
 import { Navigate, useLocation } from 'react-router-dom';
@@ -10,14 +10,18 @@ import {
 import ProfileCreationContent from '../components/ProfileCreationContent';
 import TextureManagementContent from '../components/TextureManagementContent';
 import { useSdkTranslation } from '../hooks/useSdkTranslation';
-import { getAuthToken } from '../utils/proxy';
+import { getAccountSession, readAccountData, writeAccountData } from '../utils/proxy';
 
 export default function MinecraftProfiles() {
   const { t, i18n } = useSdkTranslation();
   const { pathname } = useLocation();
-  const signedIn = Boolean(getAuthToken());
+  const session = getAccountSession();
+  const signedIn = Boolean(session);
   const isStandaloneRoute = pathname.replace(/\/$/, '') === '/minecraft-profiles';
-  const [profiles, setProfiles] = useState<ManagedProfile[] | null>();
+  const cacheKey = 'minecraftProfiles';
+  const [profiles, setProfiles] = useState<ManagedProfile[] | null | undefined>(
+    () => session ? readAccountData<ManagedProfile[]>(cacheKey) ?? undefined : undefined,
+  );
   const [revision, setRevision] = useState(0);
   const [creating, setCreating] = useState(false);
   const [working, setWorking] = useState(false);
@@ -33,12 +37,22 @@ export default function MinecraftProfiles() {
 
     let active = true;
     void listGameProfiles()
-      .then((result) => { if (active) setProfiles(result.success ? result.data?.profiles ?? null : null); })
-      .catch(() => { if (active) setProfiles(null); });
+      .then((result) => {
+        if (!active || session !== getAccountSession()) return;
+        if (result.success && result.data) {
+          const next = result.data.profiles.map(({ id, name, is_default, delete_after }) => ({
+            id, name, is_default, delete_after,
+          }));
+          writeAccountData(cacheKey, next);
+          setProfiles(next);
+        } else {
+          setProfiles((cached) => cached ?? null);
+        }
+      });
     return () => {
       active = false;
     };
-  }, [signedIn, isStandaloneRoute, revision]);
+  }, [session, signedIn, isStandaloneRoute, revision]);
 
   async function updateProfile(id: string, action: 'default' | 'delete' | 'restore') {
     setWorking(true);
@@ -76,7 +90,7 @@ export default function MinecraftProfiles() {
     return <Navigate to={signedIn ? '/dash?tab=%2Fminecraft-profiles' : '/login'} replace />;
   }
   if (!signedIn) return null;
-  if (profiles === undefined) return <CircularProgress aria-label={t('common.loading')} />;
+  if (profiles === undefined) return null;
 
   return (
     <Stack spacing={2}>

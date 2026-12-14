@@ -31,6 +31,7 @@ function coreAuthHeaders(): Record<string, string> {
 export async function getPlayerInfo(): Promise<ApiResponse<PlayerInfo>> {
   return request<PlayerInfo>(buildServiceUrl(BackendUrl, PLAYER_BASE), {
     method: 'GET',
+    cache: 'no-store',
   });
 }
 
@@ -91,7 +92,7 @@ export type ManagedProfile = GameProfile & {
 };
 
 export function listGameProfiles(): Promise<ApiResponse<{ profiles: ManagedProfile[] }>> {
-  return request(buildServiceUrl(BackendUrl, `${PLAYER_BASE}/profiles`));
+  return request(buildServiceUrl(BackendUrl, `${PLAYER_BASE}/profiles`), { cache: 'no-store' });
 }
 
 export function scheduleProfileDeletion(profileId: string): Promise<ApiResponse<ManagedProfile>> {

@@ -1,13 +1,13 @@
 import { useState, useEffect, useRef, useId, useCallback, Suspense, lazy } from 'react';
 import type { ChangeEvent } from 'react';
-import { Box, Typography, CircularProgress, Alert, Stack, Button, Dialog, DialogTitle, DialogContent, DialogActions } from '@mui/material';
+import { Box, Typography, Alert, Stack, Button, Dialog, DialogTitle, DialogContent, DialogActions } from '@mui/material';
 import CloudUpload from '@mui/icons-material/CloudUpload';
 import Delete from '@mui/icons-material/Delete';
 import Photo from '@mui/icons-material/Photo';
 
 import { gameProfileEvents } from '../api/user';
 import { useSdkTranslation } from '../hooks/useSdkTranslation';
-import { BackendUrl, buildServiceUrl, request } from '../utils/proxy';
+import { BackendUrl, buildServiceUrl, getAccountSession, readAccountData, request, writeAccountData } from '../utils/proxy';
 
 const SkinViewer3D = lazy(() => import('../components/SkinViewer3D'));
 
@@ -52,6 +52,16 @@ function normalizeTextureUrl(url: string, serviceBaseUrl: string): string {
   }
 }
 
+interface CachedTextures {
+  id: string | null;
+  skin: string | null;
+  cape: string | null;
+}
+
+function persistableTexture(url: string | null): string | null {
+  return url && !/[?#@]/.test(url) ? url : null;
+}
+
 export interface TextureManagementContentProps {
   hideHeader?: boolean;
   profileId?: string;
@@ -59,10 +69,14 @@ export interface TextureManagementContentProps {
 
 export default function TextureManagementContent({ hideHeader = false, profileId }: TextureManagementContentProps) {
   const { t } = useSdkTranslation();
-  const [displayedProfileId, setDisplayedProfileId] = useState<string | null>(null);
+  const serviceBaseUrl = buildServiceUrl(BackendUrl, '');
+  const cacheKey = `textures:${serviceBaseUrl}:${profileId ?? 'default'}`;
+  const [cached] = useState(() => getAccountSession() ? readAccountData<CachedTextures>(cacheKey) : null);
+  const requestVersion = useRef(0);
+  const [displayedProfileId, setDisplayedProfileId] = useState<string | null>(cached?.id ?? null);
   const inputId = useId();
-  const [skinUrl, setSkinUrl] = useState<string | null>(null);
-  const [capeUrl, setCapeUrl] = useState<string | null>(null);
+  const [skinUrl, setSkinUrl] = useState<string | null>(cached?.skin ?? null);
+  const [capeUrl, setCapeUrl] = useState<string | null>(cached?.cape ?? null);
   const [skinLocalPreview, setSkinLocalPreview] = useState<string | null>(null);
   const [capeLocalPreview, setCapeLocalPreview] = useState<string | null>(null);
   const [skinFile, setSkinFile] = useState<File | null>(null);
@@ -72,34 +86,44 @@ export default function TextureManagementContent({ hideHeader = false, profileId
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<{ type: TextureType; action: 'upload' | 'delete' } | null>(null);
   const [confirmDeleteType, setConfirmDeleteType] = useState<TextureType | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!cached);
 
   const skinFileInputRef = useRef<HTMLInputElement>(null);
   const capeFileInputRef = useRef<HTMLInputElement>(null);
-  const serviceBaseUrl = buildServiceUrl(BackendUrl, '');
 
   const fetchTextures = useCallback(async () => {
-    setLoading(true);
-    try {
-      const response = await request<TextureGetResponse>(`${serviceBaseUrl}/texture/get`, { method: 'POST' });
-      const profiles = response.success ? response.data?.profiles ?? [] : [];
+    const session = getAccountSession();
+    if (!session) {
+      setLoading(false);
+      return;
+    }
+    const version = ++requestVersion.current;
+    const response = await request<TextureGetResponse>(`${serviceBaseUrl}/texture/get`, { method: 'POST', cache: 'no-store' });
+    if (version !== requestVersion.current || session !== getAccountSession()) return;
+
+    if (response.success) {
+      const profiles = response.data?.profiles ?? [];
       const profile = profileId
         ? profiles.find((candidate) => candidate.id === profileId)
         : profiles.find((candidate) => candidate.is_default) ?? profiles[0];
-      const cacheBust = Date.now();
+      setDisplayedProfileId(profile?.id ?? null);
       const skin = profile?.textures?.skin?.url;
       const cape = profile?.textures?.cape?.url;
-      setDisplayedProfileId(profile?.id ?? null);
-      setSkinUrl(skin ? `${normalizeTextureUrl(skin, serviceBaseUrl)}?${cacheBust}` : null);
-      setCapeUrl(cape ? `${normalizeTextureUrl(cape, serviceBaseUrl)}?${cacheBust}` : null);
-    } catch {
-      setDisplayedProfileId(null);
-      setSkinUrl(null);
-      setCapeUrl(null);
-    } finally {
-      setLoading(false);
+      const nextSkin = skin ? normalizeTextureUrl(skin, serviceBaseUrl) : null;
+      const nextCape = cape ? normalizeTextureUrl(cape, serviceBaseUrl) : null;
+      const cacheBust = Date.now();
+      setSkinUrl(nextSkin ? `${nextSkin}${nextSkin.includes('?') ? '&' : '?'}_=${cacheBust}` : null);
+      setCapeUrl(nextCape ? `${nextCape}${nextCape.includes('?') ? '&' : '?'}_=${cacheBust}` : null);
+      writeAccountData(cacheKey, {
+        id: profile?.id ?? null,
+        skin: persistableTexture(nextSkin),
+        cape: persistableTexture(nextCape),
+      });
     }
-  }, [profileId, serviceBaseUrl]);
+    setLoading(false);
+  }, [cacheKey, profileId, serviceBaseUrl]);
+
+  const cancelFetch = useCallback(() => { requestVersion.current++; }, []);
 
   useEffect(() => {
     function refreshProfile() {
@@ -114,8 +138,11 @@ export default function TextureManagementContent({ hideHeader = false, profileId
     }
     void fetchTextures();
     gameProfileEvents.addEventListener('changed', refreshProfile);
-    return () => gameProfileEvents.removeEventListener('changed', refreshProfile);
-  }, [fetchTextures]);
+    return () => {
+      cancelFetch();
+      gameProfileEvents.removeEventListener('changed', refreshProfile);
+    };
+  }, [fetchTextures, cancelFetch]);
 
   const handleFileSelect = (event: ChangeEvent<HTMLInputElement>, type: TextureType) => {
     const file = event.target.files?.[0];
@@ -264,7 +291,7 @@ export default function TextureManagementContent({ hideHeader = false, profileId
     );
   };
 
-  if (loading) return <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}><CircularProgress /></Box>;
+  if (loading) return null;
 
   return (
     <Box sx={{ py: hideHeader ? 0 : 2 }}>
@@ -289,7 +316,7 @@ export default function TextureManagementContent({ hideHeader = false, profileId
           <Typography variant="subtitle2" sx={{ mb: 2, alignSelf: 'flex-start' }}>{t('profile.textureDialog.preview')}</Typography>
           {hasPreview ? (
             <Box sx={{ position: 'relative', width: 200, height: 400 }}>
-              <Suspense fallback={<CircularProgress sx={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)' }} />}>
+              <Suspense fallback={null}>
                 <SkinViewer3D skinUrl={skinPreviewUrl} capeUrl={capePreviewUrl} width={200} height={400} />
               </Suspense>
             </Box>

@@ -53,7 +53,7 @@ export async function fetchMojangProfile(
   uuid: string,
 ): Promise<MojangProfileResponse | null> {
   const url = buildServiceUrl(BackendUrl, `/mojang/profile/${uuid}`);
-  const resp = await fetch(url, { credentials: 'include' });
+  const resp = await fetch(url, { credentials: 'include', cache: 'no-store' });
   if (!resp.ok) return null;
   const body = await resp.json().catch(() => null);
   if (!body?.success || !body?.id) return null;

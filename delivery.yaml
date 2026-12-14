@@ -28,7 +28,8 @@ projects:
       install_root: /www/wwwroot/hay
       work_dir: ""
       binary_name: HAygg
-      panel_name: hrpauth-yggdrasil-api
+      # 宝塔 Go 项目名实测是下划线（sites 表），不等于 service_id；守卫按此名调用面板接口。
+      panel_name: hrpauth_yggdrasil_api
       ports:
         - {name: http, port: 2770}
       domains: []

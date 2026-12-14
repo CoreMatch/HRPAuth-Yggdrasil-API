@@ -62,7 +62,8 @@
   },
   "profileCreation": {
     "title": "创建游戏 Profile",
-    "description": "创建后将用于 Yggdrasil 登录。此 UUID 独立于正版账号绑定信息；每个账号只能创建一个 profile。正版模式仅查询公开 UUID，不验证账号所有权；UUID 已被占用时会拒绝创建。",
+    "description": "选择 Minecraft 档案 UUID 的分配方式。查询正版账号时会使用其公开 UUID，不验证所有权。",
+    "defaultNameHint": "留空则使用你的 Armorial 用户名。",
     "random": "随机生成 UUID",
     "custom": "使用自定义 UUID",
     "mojang": "从正版账号查询 UUID",
@@ -72,13 +73,20 @@
     "mojangHint": "将通过 Mojang 查询该用户名对应的 UUID 和名称。",
     "create": "创建 Profile",
     "creating": "正在创建...",
-    "created": "Profile 已就绪",
     "name": "名称",
-    "loadFailed": "读取 Profile 状态失败",
     "createFailed": "Profile 创建失败"
   },
   "minecraftProfiles": {
-    "title": "Minecraft 档案",
+    "setDefault": "设为默认",
+    "updateFailed": "无法更新档案。",
+    "retry": "重试",
+    "deleteTitle": "删除 {{name}}？",
+    "deleteWarning": "删除此档案可能导致你永久失去在所有使用此 Armorial 档案进行认证的 Minecraft 服务器上的进度、物品栏和其他游戏数据。服务器通过档案 UUID 识别玩家。",
+    "deleteGrace": "提交后此档案将立即无法登录或加入服务器。你可以在三天内在此处恢复。三天后档案将被永久删除，此 UUID 永远无法再次认领。",
+    "scheduleDeletion": "安排删除",
+    "deletionDeadline": "计划于 {{deadline}} 删除",
+    "restore": "恢复档案",
+    "recoveryExpired": "恢复期限已结束",
     "default": "默认",
     "empty": "你还没有 Minecraft 档案。",
     "loadFailed": "无法加载你的 Minecraft 档案。"

@@ -62,7 +62,8 @@
   },
   "profileCreation": {
     "title": "Create Game Profile",
-    "description": "Create the profile used for Yggdrasil login. Its UUID is independent from Mojang account binding. Each account can create one profile. Premium mode only looks up a public UUID and does not verify account ownership; creation is rejected if the UUID is already claimed.",
+    "description": "Choose how to assign the Minecraft profile UUID. Looking up a premium account uses its public UUID without verifying ownership.",
+    "defaultNameHint": "Leave blank to use your Armorial username.",
     "random": "Generate a random UUID",
     "custom": "Use a custom UUID",
     "mojang": "Look up a premium account UUID",
@@ -72,13 +73,20 @@
     "mojangHint": "Mojang will be queried for this username's UUID and profile name.",
     "create": "Create Profile",
     "creating": "Creating...",
-    "created": "Profile created",
     "name": "Name",
-    "loadFailed": "Failed to load profile status",
     "createFailed": "Failed to create profile"
   },
   "minecraftProfiles": {
-    "title": "Minecraft profiles",
+    "setDefault": "Set as default",
+    "updateFailed": "Could not update the profile.",
+    "retry": "Retry",
+    "deleteTitle": "Delete {{name}}?",
+    "deleteWarning": "Deleting this profile may permanently cost you access to progress, inventory, and other game data on every Minecraft server where you use this Armorial profile. Servers identify players by the profile UUID.",
+    "deleteGrace": "This profile loses access to sign-in and server joins immediately. You can restore it here for three days. After that, deletion is permanent and this UUID can never be claimed again.",
+    "scheduleDeletion": "Schedule deletion",
+    "deletionDeadline": "Scheduled for deletion on {{deadline}}",
+    "restore": "Restore profile",
+    "recoveryExpired": "Recovery period has ended",
     "default": "Default",
     "empty": "You don't have any Minecraft profiles yet.",
     "loadFailed": "Couldn't load your Minecraft profiles."

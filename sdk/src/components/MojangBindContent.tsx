@@ -4,7 +4,7 @@ import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import CheckIcon from '@mui/icons-material/Check';
 
 import { useSdkTranslation } from '../hooks/useSdkTranslation';
-import { getPlayerInfo, enableMojangBind, disableMojangBind, enableSkinSync, disableSkinSync } from '../api/user';
+import { gameProfileEvents, getPlayerInfo, enableMojangBind, disableMojangBind, enableSkinSync, disableSkinSync } from '../api/user';
 import { mojangTextureUrl, fetchMojangProfile } from '../api/texture';
 import { getAuthToken, getMbeEnabled, setMbeEnabled, dataCache } from '../utils/proxy';
 
@@ -54,7 +54,9 @@ export default function MojangBindContent({ hideHeader = false }: MojangBindCont
   };
 
   useEffect(() => {
-    const fetchData = async () => {
+    let version = 0;
+    const fetchData = async (useCache: boolean) => {
+      const request = ++version;
       const token = getAuthToken();
       if (!token) {
         setMbeEnabledState(getMbeEnabled() ?? false);
@@ -62,7 +64,7 @@ export default function MojangBindContent({ hideHeader = false }: MojangBindCont
         return;
       }
 
-      const cachedUser = dataCache.getUser();
+      const cachedUser = useCache ? dataCache.getUser() : null;
       const cachedMojangProfile = dataCache.getMojangProfile();
 
       if (cachedUser) {
@@ -87,6 +89,7 @@ export default function MojangBindContent({ hideHeader = false }: MojangBindCont
       try {
         // 解耦后 mbe/mojang_uuid 由本仓库 (yggdrasil-api) 提供。
         const resp = await getPlayerInfo();
+        if (request !== version) return;
         if (resp.success && resp.data) {
           const info = resp.data;
           // 把 mbe/mojang_uuid 合进 dataCache，避免覆盖 prefetch 写入的 email/username/avatar 等。
@@ -111,13 +114,26 @@ export default function MojangBindContent({ hideHeader = false }: MojangBindCont
           setMbeEnabledState(getMbeEnabled() ?? false);
         }
       } catch {
-        setMbeEnabledState(getMbeEnabled() ?? false);
+        if (request === version) setMbeEnabledState(getMbeEnabled() ?? false);
       } finally {
-        setLoading(false);
+        if (request === version) setLoading(false);
       }
     };
 
-    fetchData();
+    function refreshProfile() {
+      setLoading(true);
+      setMbeError(null);
+      setSkinSyncError(null);
+      setMojangUuid(null);
+      setMojangProfile(null);
+      void fetchData(false);
+    }
+    void fetchData(true);
+    gameProfileEvents.addEventListener('changed', refreshProfile);
+    return () => {
+      version++;
+      gameProfileEvents.removeEventListener('changed', refreshProfile);
+    };
   }, []);
 
   const handleCopyUuid = async () => {

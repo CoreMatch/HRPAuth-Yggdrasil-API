@@ -1,9 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import {
   Alert,
-  Box,
   Button,
-  CircularProgress,
   FormControl,
   FormControlLabel,
   Radio,
@@ -16,57 +14,39 @@ import {
 import { useSdkTranslation } from '../hooks/useSdkTranslation';
 import {
   createGameProfile,
-  getGameProfile,
-  type GameProfile,
   type ProfileCreationMode,
 } from '../api/user';
 
-export default function ProfileCreationContent() {
+export default function ProfileCreationContent({
+  hasProfiles,
+  onCreated,
+  onCancel,
+}: {
+  hasProfiles: boolean;
+  onCreated: () => void;
+  onCancel: () => void;
+}) {
   const { t } = useSdkTranslation();
   const [mode, setMode] = useState<ProfileCreationMode>('random');
   const [uuid, setUuid] = useState('');
   const [username, setUsername] = useState('');
-  const [profile, setProfile] = useState<GameProfile | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [canCreate, setCanCreate] = useState(false);
+  const [name, setName] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    getGameProfile()
-      .then((response) => {
-        if (!active) return;
-        if (response.success && response.data) {
-          setCanCreate(true);
-          setProfile(response.data.profile);
-        } else {
-          setError(response.message || t('profileCreation.loadFailed'));
-        }
-      })
-      .catch(() => {
-        if (active) setError(t('profileCreation.loadFailed'));
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [t]);
-
-  const handleCreate = async () => {
+  const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
     setSaving(true);
     setError(null);
     try {
       const input = mode === 'custom'
-        ? { mode, uuid }
+        ? { mode, uuid, name: name.trim() }
         : mode === 'mojang'
           ? { mode, username: username.trim() }
-          : { mode };
+          : { mode, name: name.trim() };
       const response = await createGameProfile(input);
       if (response.success && response.data) {
-        setProfile(response.data);
+        onCreated();
       } else {
         setError(response.message || t('profileCreation.createFailed'));
       }
@@ -77,30 +57,8 @@ export default function ProfileCreationContent() {
     }
   };
 
-  if (loading) {
-    return <Box sx={{ display: 'flex', justifyContent: 'center', py: 2 }}><CircularProgress size={24} /></Box>;
-  }
-
-  if (profile) {
-    return (
-      <Stack spacing={1}>
-        <Alert severity="success">{t('profileCreation.created')}</Alert>
-        <Typography variant="body2">
-          {t('profileCreation.name')}: <strong>{profile.name}</strong>
-        </Typography>
-        <Typography variant="body2" sx={{ overflowWrap: 'anywhere', fontFamily: 'monospace' }}>
-          {t('profileCreation.uuid')}: {profile.id}
-        </Typography>
-      </Stack>
-    );
-  }
-
-  if (!canCreate) {
-    return <Alert severity="error">{error || t('profileCreation.loadFailed')}</Alert>;
-  }
-
   return (
-    <Stack spacing={2}>
+    <Stack component="form" onSubmit={handleCreate} spacing={2}>
       <Typography variant="body2" color="text.secondary">
         {t('profileCreation.description')}
       </Typography>
@@ -115,6 +73,17 @@ export default function ProfileCreationContent() {
           <FormControlLabel value="mojang" control={<Radio />} label={t('profileCreation.mojang')} />
         </RadioGroup>
       </FormControl>
+      {mode !== 'mojang' && (
+        <TextField
+          label={t('profileCreation.name')}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          required={hasProfiles}
+          helperText={!hasProfiles ? t('profileCreation.defaultNameHint') : undefined}
+          slotProps={{ htmlInput: { maxLength: 16, autoComplete: 'off' } }}
+          fullWidth
+        />
+      )}
       {mode === 'custom' && (
         <TextField
           label={t('profileCreation.uuid')}
@@ -136,13 +105,17 @@ export default function ProfileCreationContent() {
           fullWidth
         />
       )}
-      <Button
-        variant="contained"
-        onClick={handleCreate}
-        disabled={saving || (mode === 'custom' && !uuid.trim()) || (mode === 'mojang' && !username.trim())}
-      >
-        {saving ? t('profileCreation.creating') : t('profileCreation.create')}
-      </Button>
+      <Stack direction="row" spacing={1} justifyContent="flex-end">
+        <Button onClick={onCancel} disabled={saving}>{t('common.cancel')}</Button>
+        <Button
+          variant="contained"
+          type="submit"
+          disabled={saving || (hasProfiles && mode !== 'mojang' && !name.trim())
+            || (mode === 'custom' && !uuid.trim()) || (mode === 'mojang' && !username.trim())}
+        >
+          {saving ? t('profileCreation.creating') : t('profileCreation.create')}
+        </Button>
+      </Stack>
     </Stack>
   );
 }

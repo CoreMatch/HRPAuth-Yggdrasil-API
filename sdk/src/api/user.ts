@@ -64,25 +64,44 @@ export async function disableSkinSync(): Promise<ApiResponse<PlayerInfo>> {
   });
 }
 
-export async function getGameProfile(): Promise<ApiResponse<{ profile: GameProfile | null }>> {
-  return request<{ profile: GameProfile | null }>(
-    buildServiceUrl(BackendUrl, `${PLAYER_BASE}/profile`),
-    { method: 'GET', headers: coreAuthHeaders() },
-  );
-}
-
 export async function createGameProfile(input: {
   mode: ProfileCreationMode;
   uuid?: string;
   username?: string;
+  name?: string;
 }): Promise<ApiResponse<GameProfile>> {
-  const response = await request<GameProfile>(buildServiceUrl(BackendUrl, `${PLAYER_BASE}/profile`), {
+  return request<GameProfile>(buildServiceUrl(BackendUrl, `${PLAYER_BASE}/profile`), {
     method: 'POST',
     headers: { ...coreAuthHeaders(), 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
   });
-  if (response.success && response.data) {
-    gameProfileEvents.dispatchEvent(new Event('created'));
-  }
-  return response;
+}
+
+export async function setDefaultProfile(profileId: string): Promise<ApiResponse<PlayerInfo>> {
+  return request<PlayerInfo>(buildServiceUrl(BackendUrl, `${PLAYER_BASE}/profile/set-default`), {
+    method: 'POST',
+    headers: { ...coreAuthHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ profile_id: profileId }),
+  });
+}
+
+export type ManagedProfile = GameProfile & {
+  is_default: boolean;
+  delete_after: string | null;
+};
+
+export function listGameProfiles(): Promise<ApiResponse<{ profiles: ManagedProfile[] }>> {
+  return request(buildServiceUrl(BackendUrl, `${PLAYER_BASE}/profiles`));
+}
+
+export function scheduleProfileDeletion(profileId: string): Promise<ApiResponse<ManagedProfile>> {
+  return request(buildServiceUrl(BackendUrl, `${PLAYER_BASE}/profiles/${encodeURIComponent(profileId)}`), {
+    method: 'DELETE',
+  });
+}
+
+export function restoreGameProfile(profileId: string): Promise<ApiResponse<ManagedProfile>> {
+  return request(buildServiceUrl(BackendUrl, `${PLAYER_BASE}/profiles/${encodeURIComponent(profileId)}/restore`), {
+    method: 'POST',
+  });
 }

@@ -1,10 +1,11 @@
-import { useState, useEffect, useRef, useCallback, Suspense, lazy } from 'react';
+import { useState, useEffect, useRef, useId, useCallback, Suspense, lazy } from 'react';
 import type { ChangeEvent } from 'react';
 import { Box, Typography, CircularProgress, Alert, Stack, Button, Dialog, DialogTitle, DialogContent, DialogActions } from '@mui/material';
 import CloudUpload from '@mui/icons-material/CloudUpload';
 import Delete from '@mui/icons-material/Delete';
 import Photo from '@mui/icons-material/Photo';
 
+import { gameProfileEvents } from '../api/user';
 import { useSdkTranslation } from '../hooks/useSdkTranslation';
 import { BackendUrl, buildServiceUrl, request } from '../utils/proxy';
 
@@ -15,6 +16,7 @@ type TextureType = 'skin' | 'cape';
 interface TextureGetResponse {
   profiles?: Array<{
     id: string;
+    is_default?: boolean;
     textures?: {
       skin?: { url?: string };
       cape?: { url?: string };
@@ -52,10 +54,13 @@ function normalizeTextureUrl(url: string, serviceBaseUrl: string): string {
 
 export interface TextureManagementContentProps {
   hideHeader?: boolean;
+  profileId?: string;
 }
 
-export default function TextureManagementContent({ hideHeader = false }: TextureManagementContentProps) {
+export default function TextureManagementContent({ hideHeader = false, profileId }: TextureManagementContentProps) {
   const { t } = useSdkTranslation();
+  const [displayedProfileId, setDisplayedProfileId] = useState<string | null>(null);
+  const inputId = useId();
   const [skinUrl, setSkinUrl] = useState<string | null>(null);
   const [capeUrl, setCapeUrl] = useState<string | null>(null);
   const [skinLocalPreview, setSkinLocalPreview] = useState<string | null>(null);
@@ -73,48 +78,43 @@ export default function TextureManagementContent({ hideHeader = false }: Texture
   const capeFileInputRef = useRef<HTMLInputElement>(null);
   const serviceBaseUrl = buildServiceUrl(BackendUrl, '');
 
-  const getCurrentProfileID = async (): Promise<string | null> => {
-    const response = await request<TextureGetResponse>(`${serviceBaseUrl}/texture/get`, { method: 'POST' });
-    if (!response.success) {
-      setError(response.message || t('common.serverError'));
-      return null;
-    }
-
-    const profileID = response.data?.profiles?.[0]?.id;
-    if (!profileID) {
-      setError('Profile not found');
-      return null;
-    }
-
-    return profileID;
-  };
-
   const fetchTextures = useCallback(async () => {
+    setLoading(true);
     try {
       const response = await request<TextureGetResponse>(`${serviceBaseUrl}/texture/get`, { method: 'POST' });
-      if (response.success && response.data) {
-        const profile = response.data.profiles?.[0];
-        if (profile) {
-          const skinTexture = profile.textures?.skin;
-          const capeTexture = profile.textures?.cape;
-          const cacheBust = Date.now();
-          setSkinUrl(skinTexture?.url ? `${normalizeTextureUrl(skinTexture.url, serviceBaseUrl)}?${cacheBust}` : null);
-          setCapeUrl(capeTexture?.url ? `${normalizeTextureUrl(capeTexture.url, serviceBaseUrl)}?${cacheBust}` : null);
-        }
-      } else {
-        setSkinUrl(null);
-        setCapeUrl(null);
-      }
+      const profiles = response.success ? response.data?.profiles ?? [] : [];
+      const profile = profileId
+        ? profiles.find((candidate) => candidate.id === profileId)
+        : profiles.find((candidate) => candidate.is_default) ?? profiles[0];
+      const cacheBust = Date.now();
+      const skin = profile?.textures?.skin?.url;
+      const cape = profile?.textures?.cape?.url;
+      setDisplayedProfileId(profile?.id ?? null);
+      setSkinUrl(skin ? `${normalizeTextureUrl(skin, serviceBaseUrl)}?${cacheBust}` : null);
+      setCapeUrl(cape ? `${normalizeTextureUrl(cape, serviceBaseUrl)}?${cacheBust}` : null);
     } catch {
+      setDisplayedProfileId(null);
       setSkinUrl(null);
       setCapeUrl(null);
     } finally {
       setLoading(false);
     }
-  }, [serviceBaseUrl]);
+  }, [profileId, serviceBaseUrl]);
 
   useEffect(() => {
+    function refreshProfile() {
+      setSkinLocalPreview(null);
+      setCapeLocalPreview(null);
+      setSkinFile(null);
+      setCapeFile(null);
+      setConfirmDeleteType(null);
+      setSuccess(null);
+      setError(null);
+      void fetchTextures();
+    }
     void fetchTextures();
+    gameProfileEvents.addEventListener('changed', refreshProfile);
+    return () => gameProfileEvents.removeEventListener('changed', refreshProfile);
   }, [fetchTextures]);
 
   const handleFileSelect = (event: ChangeEvent<HTMLInputElement>, type: TextureType) => {
@@ -164,7 +164,7 @@ export default function TextureManagementContent({ hideHeader = false }: Texture
       return;
     }
 
-    const profileID = await getCurrentProfileID();
+    const profileID = displayedProfileId;
     if (!profileID) return;
 
     setUploading(type);
@@ -200,7 +200,7 @@ export default function TextureManagementContent({ hideHeader = false }: Texture
   };
 
   const handleDelete = async (type: TextureType) => {
-    const profileID = await getCurrentProfileID();
+    const profileID = displayedProfileId;
     if (!profileID) return;
 
     setDeleting(type);
@@ -241,11 +241,11 @@ export default function TextureManagementContent({ hideHeader = false }: Texture
     return (
       <Box sx={{ p: 2, border: '1px solid', borderColor: 'divider', borderRadius: 1 }}>
         <Typography variant="subtitle1" sx={{ mb: 1.5, fontWeight: 600 }}>{label}</Typography>
-        <input ref={fileInputRef} type="file" accept="image/png" onChange={(e) => handleFileSelect(e, type)} style={{ display: 'none' }} id={`${type}-upload`} />
+        <input ref={fileInputRef} type="file" accept="image/png" onChange={(e) => handleFileSelect(e, type)} style={{ display: 'none' }} id={`${inputId}-${type}-upload`} />
         <Stack spacing={1.5}>
           <Stack direction="row" spacing={1}>
-            <label htmlFor={`${type}-upload`} style={{ flex: 1 }}>
-              <Button variant="outlined" component="span" startIcon={<CloudUpload />} fullWidth disabled={isActionLoading}>{t('profile.textureDialog.chooseFile')}</Button>
+            <label htmlFor={`${inputId}-${type}-upload`} style={{ flex: 1 }}>
+              <Button variant="outlined" component="span" startIcon={<CloudUpload />} fullWidth disabled={isActionLoading || !displayedProfileId}>{t('profile.textureDialog.chooseFile')}</Button>
             </label>
             {file && (
               <Button variant="contained" onClick={() => handleUpload(type)} disabled={isActionLoading} sx={{ minWidth: 100 }}>

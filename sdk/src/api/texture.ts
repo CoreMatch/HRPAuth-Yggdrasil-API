@@ -1,5 +1,4 @@
 import { BackendUrl, buildServiceUrl, request, type ApiResponse } from '../utils/proxy';
-import type { GameProfile } from './user';
 
 // 把材质应用到当前账号的游戏档案。上游只注册了
 // POST /texture/upload/:uuid（multipart file/type/model，账号由 Bearer
@@ -59,13 +58,4 @@ export async function fetchMojangProfile(
   const body = await resp.json().catch(() => null);
   if (!body?.success || !body?.id) return null;
   return { id: body.id, name: body.name, has_cape: body.has_cape };
-}
-
-export type TextureProfile = GameProfile & { is_default: boolean };
-
-export async function fetchUserTextures(): Promise<ApiResponse<{ profiles: TextureProfile[] }>> {
-  const url = buildServiceUrl(BackendUrl, '/texture/get');
-  return request(url, {
-    method: 'POST',
-  });
 }

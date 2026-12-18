@@ -1,6 +1,7 @@
 package services
 
 import (
+	"strings"
 	"time"
 
 	"github.com/lnb/HRPAuth-Yggdrasil-API/config"
@@ -47,4 +48,25 @@ func (as *AuthService) familyActive(profileID string, accountID int, family stri
 		return false
 	}
 	return as.coreClient.DesktopActive(*account.CoreUserID, family)
+}
+
+// TextureAccount is limited to the texture API. Never convert a delegated
+// grant into a reusable native token or authorize a game-only session here.
+func (as *AuthService) TextureAccount(bearer string) (int, bool) {
+	if !strings.HasPrefix(bearer, "sc1_") {
+		t := as.ValidateToken(bearer, "")
+		if t == nil {
+			return 0, false
+		}
+		return t.AccountID, true
+	}
+	user, _, err := as.coreClient.DesktopUser(bearer, "minecraft.profiles")
+	if err != nil {
+		return 0, false
+	}
+	var account models.Account
+	if database.DB.Select("id").Where("core_user_id = ?", user.UUID).First(&account).Error != nil {
+		return 0, false
+	}
+	return account.ID, true
 }

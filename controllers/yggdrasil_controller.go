@@ -708,13 +708,13 @@ func (yc *YggdrasilController) GetTextures(c *gin.Context) {
 		return
 	}
 
-	token := yc.authService.ValidateToken(accessToken, "")
-	if token == nil {
+	accountID, ok := yc.authService.TextureAccount(accessToken)
+	if !ok {
 		respondError(c, http.StatusUnauthorized, CodeOAuthLoginRequired, "Unauthorized")
 		return
 	}
 
-	profiles := yc.authService.GetUserProfiles(token.AccountID)
+	profiles := yc.authService.GetUserProfiles(accountID)
 
 	profileData := make([]gin.H, 0, len(profiles))
 	for _, p := range profiles {
@@ -774,7 +774,12 @@ func (yc *YggdrasilController) UploadTexture(c *gin.Context) {
 		return
 	}
 
-	warnings, err := yc.textureService.UploadTexture(accessToken, profileID, textureType, model, fileData)
+	accountID, ok := yc.authService.TextureAccount(accessToken)
+	if !ok {
+		respondError(c, http.StatusUnauthorized, CodeOAuthLoginRequired, "Unauthorized")
+		return
+	}
+	warnings, err := yc.textureService.UploadTexture(accountID, profileID, textureType, model, fileData)
 	if errors.Is(err, services.ErrActionProfileNotFound) {
 		respondError(c, http.StatusForbidden, CodeProfileAccessDenied, "Forbidden")
 		return
@@ -802,15 +807,15 @@ func (yc *YggdrasilController) DeleteTexture(c *gin.Context) {
 	profileID := c.Param("uuid")
 	textureType := c.Param("type")
 
-	token := yc.authService.ValidateToken(accessToken, "")
-	if token == nil {
+	accountID, ok := yc.authService.TextureAccount(accessToken)
+	if !ok {
 		log.Printf("[YGG-BIZ] request_id=%s action=delete_texture access_token=%s result=invalid_token status=%d", c.GetString("request_id"), maskToken(accessToken), http.StatusUnauthorized)
 		respondError(c, http.StatusUnauthorized, CodeOAuthLoginRequired, "Unauthorized")
 		return
 	}
 
-	if !yc.authService.IsProfileOwnedByAccount(profileID, token.AccountID) {
-		log.Printf("[YGG-BIZ] request_id=%s action=delete_texture account=%d profile=%s type=%s result=access_denied status=%d", c.GetString("request_id"), token.AccountID, profileID, textureType, http.StatusForbidden)
+	if !yc.authService.IsProfileOwnedByAccount(profileID, accountID) {
+		log.Printf("[YGG-BIZ] request_id=%s action=delete_texture account=%d profile=%s type=%s result=access_denied status=%d", c.GetString("request_id"), accountID, profileID, textureType, http.StatusForbidden)
 		respondError(c, http.StatusForbidden, CodeProfileAccessDenied, "Forbidden")
 		return
 	}
@@ -822,12 +827,12 @@ func (yc *YggdrasilController) DeleteTexture(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		log.Printf("[YGG-BIZ] request_id=%s action=delete_texture account=%d profile=%s type=%s result=failed err=%v status=%d", c.GetString("request_id"), token.AccountID, profileID, textureType, err, http.StatusInternalServerError)
+		log.Printf("[YGG-BIZ] request_id=%s action=delete_texture account=%d profile=%s type=%s result=failed err=%v status=%d", c.GetString("request_id"), accountID, profileID, textureType, err, http.StatusInternalServerError)
 		respondError(c, http.StatusInternalServerError, CodeTextureDeleteFailed, err.Error())
 		return
 	}
 
-	log.Printf("[YGG-BIZ] request_id=%s action=delete_texture account=%d profile=%s type=%s result=success status=%d", c.GetString("request_id"), token.AccountID, profileID, textureType, http.StatusOK)
+	log.Printf("[YGG-BIZ] request_id=%s action=delete_texture account=%d profile=%s type=%s result=success status=%d", c.GetString("request_id"), accountID, profileID, textureType, http.StatusOK)
 	respondOK(c, "Texture deleted successfully", nil)
 }
 

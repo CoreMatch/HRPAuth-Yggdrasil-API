@@ -261,16 +261,10 @@ func (ts *TextureService) GetEffectiveCallbackURL() string {
 	return siteURL + prefix
 }
 
-func (ts *TextureService) UploadTexture(accessToken, profileID, textureType, model string, fileData []byte) ([]string, error) {
-	token := NewAuthService().ValidateToken(accessToken, "")
-	if token == nil {
-		return nil, fmt.Errorf("invalid access token")
+func (ts *TextureService) UploadTexture(accountID int, profileID, textureType, model string, fileData []byte) ([]string, error) {
+	if !NewAuthService().IsProfileOwnedByAccount(profileID, accountID) {
+		return nil, ErrActionProfileNotFound
 	}
-
-	if !NewAuthService().IsProfileOwnedByAccount(profileID, token.AccountID) {
-		return nil, fmt.Errorf("profile not owned by user")
-	}
-
 	_, warnings, err := ts.applyTexture(profileID, textureType, model, fileData)
 	return warnings, err
 }

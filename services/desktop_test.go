@@ -46,6 +46,9 @@ func TestDesktopSessionRevocation(t *testing.T) {
 	if err := database.DB.Model(&models.Account{}).Where("id=?", id).Update("core_user_id", owner).Error; err != nil {
 		t.Fatal(err)
 	}
+	if got, ok := ps.authSvc.TextureAccount("sc1_test"); !ok || got != id {
+		t.Fatal("missing texture owner")
+	}
 	profiles, err := ps.ListProfiles("sc1_test")
 	if err != nil || len(profiles) != 1 {
 		t.Fatal(err)
@@ -60,6 +63,9 @@ func TestDesktopSessionRevocation(t *testing.T) {
 	auth := ps.authSvc
 	if auth.ValidateTokenForRefresh(session.Access, "client") != nil || auth.ValidateToken(session.Access, "") != nil {
 		t.Fatal("unscoped native token")
+	}
+	if _, ok := auth.TextureAccount(session.Access); ok {
+		t.Fatal("game token managed textures")
 	}
 	token := auth.ValidateGameToken(session.Access, "")
 	if token == nil || token.DesktopFamily == nil || !auth.CreateBoundSession(token.SelectedProfileID, "server", "", token.DesktopFamily) {

@@ -36,7 +36,7 @@ func TestAuthenticateReturnsSelectedProfileUser(t *testing.T) {
 		`CREATE TABLE accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, core_user_id varchar(32), password varchar(255), cbh BOOLEAN NOT NULL DEFAULT 1, register_at datetime, last_sign_at datetime, created_at datetime, updated_at datetime)`,
 		`CREATE TABLE profiles (id varchar(32) PRIMARY KEY, account_id INTEGER NOT NULL, name varchar(30) NOT NULL UNIQUE, model varchar(16) DEFAULT 'default', mojang_uuid varchar(32) UNIQUE, mbe BOOLEAN NOT NULL DEFAULT 0, skin_sync BOOLEAN NOT NULL DEFAULT 1, skin_sync_mark varchar(128), is_default varchar(8) NOT NULL DEFAULT 'no', created_at datetime, updated_at datetime, deleted_at datetime)`,
 		`CREATE TABLE profile_properties (id INTEGER PRIMARY KEY AUTOINCREMENT, profile_id varchar(32), name varchar(255), value text, signature text, delete_when bigint NOT NULL DEFAULT 0)`,
-		`CREATE TABLE tokens (id INTEGER PRIMARY KEY AUTOINCREMENT, access_token varchar(255) UNIQUE, client_token varchar(255), account_id INTEGER, selected_profile_id varchar(32), issued_at bigint, expires_in_days INTEGER, state varchar(32), created_at datetime)`,
+		`CREATE TABLE tokens (desktop_family TEXT, id INTEGER PRIMARY KEY AUTOINCREMENT, access_token varchar(255) UNIQUE, client_token varchar(255), account_id INTEGER, selected_profile_id varchar(32), issued_at bigint, expires_in_days INTEGER, state varchar(32), created_at datetime)`,
 	} {
 		if err := db.Exec(statement).Error; err != nil {
 			t.Fatal(err)

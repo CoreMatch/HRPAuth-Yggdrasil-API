@@ -57,7 +57,7 @@ func setupPlayerTestDB(t *testing.T) {
 			updated_at datetime,
 			deleted_at datetime
 		)`,
-		`CREATE TABLE tokens (
+		`CREATE TABLE tokens (desktop_family TEXT,
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			access_token varchar(255) UNIQUE,
 			client_token varchar(255),

@@ -10,6 +10,7 @@ import (
 // Token represents the Yggdrasil authentication token.
 // Moved from core to Yggdrasil API provider.
 type Token struct {
+	DesktopFamily     *string   `gorm:"column:desktop_family;default:null" json:"-"`
 	ID                int       `gorm:"primaryKey;autoIncrement;column:id"`
 	AccessToken       string    `gorm:"type:varchar(255);uniqueIndex;column:access_token"`
 	ClientToken       string    `gorm:"type:varchar(255);index:idx_tokens_client_token;column:client_token"`
@@ -28,12 +29,13 @@ func (Token) TableName() string {
 // Session represents the Yggdrasil join/hasJoined session.
 // Moved from core to Yggdrasil API provider.
 type Session struct {
-	ID        int       `gorm:"primaryKey;autoIncrement;column:id"`
-	ProfileID string    `gorm:"type:varchar(32);column:profile_id;index"`
-	ServerID  string    `gorm:"type:varchar(255);column:server_id;index:idx_sessions_server_id"`
-	IP        string    `gorm:"type:varchar(45);column:ip"`
-	CreatedAt time.Time `gorm:"column:created_at"`
-	ExpiresAt time.Time `gorm:"column:expires_at;index:idx_sessions_expires_at"`
+	DesktopFamily *string   `gorm:"column:desktop_family;default:null" json:"-"`
+	ID            int       `gorm:"primaryKey;autoIncrement;column:id"`
+	ProfileID     string    `gorm:"type:varchar(32);column:profile_id;index"`
+	ServerID      string    `gorm:"type:varchar(255);column:server_id;index:idx_sessions_server_id"`
+	IP            string    `gorm:"type:varchar(45);column:ip"`
+	CreatedAt     time.Time `gorm:"column:created_at"`
+	ExpiresAt     time.Time `gorm:"column:expires_at;index:idx_sessions_expires_at"`
 }
 
 func (Session) TableName() string {

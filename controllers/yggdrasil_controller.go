@@ -363,7 +363,7 @@ func (yc *YggdrasilController) Validate(c *gin.Context) {
 		return
 	}
 
-	token := yc.authService.ValidateToken(req.AccessToken, req.ClientToken)
+	token := yc.authService.ValidateGameToken(req.AccessToken, req.ClientToken)
 	if token == nil {
 		log.Printf("[YGG-BIZ] request_id=%s action=validate access_token=%s result=invalid_token status=%d", c.GetString("request_id"), maskToken(req.AccessToken), http.StatusForbidden)
 		sendYggdrasilError(c, "ForbiddenOperationException", "Invalid token.", http.StatusForbidden)
@@ -423,7 +423,7 @@ func (yc *YggdrasilController) Join(c *gin.Context) {
 		return
 	}
 
-	token := yc.authService.ValidateToken(req.AccessToken, "")
+	token := yc.authService.ValidateGameToken(req.AccessToken, "")
 	if token == nil {
 		log.Printf("[YGG-BIZ] request_id=%s action=join access_token=%s result=invalid_token status=%d", c.GetString("request_id"), maskToken(req.AccessToken), http.StatusForbidden)
 		sendYggdrasilError(c, "ForbiddenOperationException", "Invalid token.", http.StatusForbidden)
@@ -431,7 +431,7 @@ func (yc *YggdrasilController) Join(c *gin.Context) {
 	}
 
 	if req.SelectedProfile != token.SelectedProfileID {
-		if !yc.authService.IsProfileOwnedByAccount(req.SelectedProfile, token.AccountID) {
+		if token.DesktopFamily != nil || !yc.authService.IsProfileOwnedByAccount(req.SelectedProfile, token.AccountID) {
 			log.Printf("[YGG-BIZ] request_id=%s action=join account=%d profile=%s result=profile_not_owned status=%d", c.GetString("request_id"), token.AccountID, req.SelectedProfile, http.StatusForbidden)
 			sendYggdrasilError(c, "ForbiddenOperationException", "Invalid profile.", http.StatusForbidden)
 			return
@@ -439,7 +439,7 @@ func (yc *YggdrasilController) Join(c *gin.Context) {
 	}
 
 	ip := c.ClientIP()
-	if !yc.authService.CreateSession(req.SelectedProfile, req.ServerID, ip) {
+	if !yc.authService.CreateBoundSession(req.SelectedProfile, req.ServerID, ip, token.DesktopFamily) {
 		log.Printf("[YGG-BIZ] request_id=%s action=join account=%d profile=%s server=%s result=create_session_failed status=%d", c.GetString("request_id"), token.AccountID, req.SelectedProfile, req.ServerID, http.StatusForbidden)
 		sendYggdrasilError(c, "ForbiddenOperationException", "Failed to create session.", http.StatusForbidden)
 		return
@@ -605,7 +605,7 @@ func (yc *YggdrasilController) PlayerCertificates(c *gin.Context) {
 		return
 	}
 
-	token := yc.authService.ValidateToken(accessToken, "")
+	token := yc.authService.ValidateGameToken(accessToken, "")
 	if token == nil {
 		log.Printf("[YGG-BIZ] request_id=%s action=player_certificates access_token=%s result=invalid_token status=%d", c.GetString("request_id"), maskToken(accessToken), http.StatusUnauthorized)
 		c.JSON(http.StatusUnauthorized, gin.H{

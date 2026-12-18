@@ -508,12 +508,17 @@ func (as *AuthService) GetUserProfiles(accountID int) []ProfileInfo {
 }
 
 func (as *AuthService) CreateToken(accessToken, clientToken string, accountID int, profileID string, expiresInDays int) bool {
+	return as.createToken(accessToken, clientToken, accountID, profileID, expiresInDays, nil)
+}
+
+func (as *AuthService) createToken(accessToken, clientToken string, accountID int, profileID string, expiresInDays int, family *string) bool {
 	revoked := as.EnforceTokenLimit(accountID)
 	if revoked > 0 {
 		log.Printf("[YGG-SVC] action=create_token account=%d profile=%s revoked_old=%d", accountID, profileID, revoked)
 	}
 
 	token := models.Token{
+		DesktopFamily:     family,
 		AccessToken:       accessToken,
 		ClientToken:       clientToken,
 		AccountID:         accountID,
@@ -614,7 +619,7 @@ func (as *AuthService) GetValidTokenByClientToken(accountID int, clientToken str
 		return nil
 	}
 	var token models.Token
-	result := database.DB.Where("account_id = ? AND client_token = ? AND state = ?",
+	result := database.DB.Where("desktop_family IS NULL AND account_id = ? AND client_token = ? AND state = ?",
 		accountID, clientToken, "valid").First(&token)
 	if result.Error != nil {
 		return nil
@@ -629,9 +634,23 @@ func (as *AuthService) GetValidTokenByClientToken(accountID int, clientToken str
 }
 
 func (as *AuthService) ValidateToken(accessToken string, clientToken string) *models.Token {
+	return as.validateToken(accessToken, clientToken, false)
+}
+
+func (as *AuthService) ValidateGameToken(accessToken, clientToken string) *models.Token {
+	return as.validateToken(accessToken, clientToken, true)
+}
+
+func (as *AuthService) validateToken(accessToken, clientToken string, game bool) *models.Token {
 	var token models.Token
 	result := database.DB.Where("access_token = ? AND state = ?", accessToken, "valid").First(&token)
 	if result.Error == nil {
+		if token.AccessToken != accessToken {
+			return nil
+		}
+		if token.DesktopFamily != nil && (!game || !as.familyActive(token.SelectedProfileID, token.AccountID, *token.DesktopFamily)) {
+			return nil
+		}
 		if clientToken != "" && clientToken != token.ClientToken {
 			return nil
 		}
@@ -666,7 +685,7 @@ func (as *AuthService) ValidateToken(accessToken string, clientToken string) *mo
 
 func (as *AuthService) ValidateTokenForRefresh(accessToken string, clientToken string) *models.Token {
 	var token models.Token
-	result := database.DB.Where("access_token = ? AND state IN ?", accessToken, []string{"valid", "temporarily_invalid"}).
+	result := database.DB.Where("desktop_family IS NULL AND access_token = ? AND state IN ?", accessToken, []string{"valid", "temporarily_invalid"}).
 		First(&token)
 	if result.Error != nil {
 		return nil
@@ -758,6 +777,10 @@ func (as *AuthService) IsProfileOwnedByAccount(profileID string, accountID int) 
 }
 
 func (as *AuthService) CreateSession(profileID, serverID, ip string) bool {
+	return as.CreateBoundSession(profileID, serverID, ip, nil)
+}
+
+func (as *AuthService) CreateBoundSession(profileID, serverID, ip string, family *string) bool {
 	err := database.DB.Transaction(func(tx *gorm.DB) error {
 		var profile models.Profile
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -771,12 +794,12 @@ func (as *AuthService) CreateSession(profileID, serverID, ip string) bool {
 		switch {
 		case errors.Is(err, gorm.ErrRecordNotFound):
 			return tx.Create(&models.Session{
-				ProfileID: profileID, ServerID: serverID, IP: ip, ExpiresAt: expiresAt,
+				ProfileID: profileID, ServerID: serverID, IP: ip, ExpiresAt: expiresAt, DesktopFamily: family,
 			}).Error
 		case err != nil:
 			return err
 		default:
-			return tx.Model(&session).Updates(map[string]any{"ip": ip, "expires_at": expiresAt}).Error
+			return tx.Model(&session).Updates(map[string]any{"ip": ip, "expires_at": expiresAt, "desktop_family": family}).Error
 		}
 	})
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -796,10 +819,16 @@ func (as *AuthService) GetSessionByProfileAndServer(profileName, serverID string
 		if err := tx.Where("profile_id = ? AND server_id = ?", profile.ID, serverID).First(&session).Error; err != nil {
 			return err
 		}
+		if session.DesktopFamily != nil && !session.ExpiresAt.After(time.Now()) {
+			return gorm.ErrRecordNotFound
+		}
 		session.ExpiresAt = time.Now().Add(time.Duration(config.AppConfig.Yggdrasil.Security.SessionExpirySeconds) * time.Second)
 		return tx.Model(&session).Update("expires_at", session.ExpiresAt).Error
 	})
 	if err != nil {
+		return nil
+	}
+	if session.DesktopFamily != nil && !as.familyActive(session.ProfileID, 0, *session.DesktopFamily) {
 		return nil
 	}
 	return &session

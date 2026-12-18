@@ -450,7 +450,7 @@ func TestSkinSyncToggleEndpoints(t *testing.T) {
 		t.Fatalf("set mark: %v", err)
 	}
 	// A valid local Yggdrasil token for ResolveAccount.
-	if err := database.DB.Exec(`CREATE TABLE IF NOT EXISTS tokens (
+	if err := database.DB.Exec(`CREATE TABLE IF NOT EXISTS tokens (desktop_family TEXT,
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		access_token varchar(255) UNIQUE,
 		client_token varchar(255),

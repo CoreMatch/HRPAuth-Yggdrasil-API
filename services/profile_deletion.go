@@ -35,7 +35,13 @@ func managedProfile(profile models.Profile) ManagedProfile {
 }
 
 func (ps *PlayerService) ListProfiles(bearer string) ([]ManagedProfile, error) {
-	user, err := ps.coreClient.VerifyToken(strings.TrimSpace(bearer))
+	var user *models.User
+	var err error
+	if strings.HasPrefix(bearer, "sc1_") {
+		user, _, err = ps.coreClient.DesktopUser(bearer, "minecraft.profiles")
+	} else {
+		user, err = ps.coreClient.VerifyToken(strings.TrimSpace(bearer))
+	}
 	if err != nil || user == nil || user.UUID == "" {
 		return nil, ErrCoreTokenInvalid
 	}

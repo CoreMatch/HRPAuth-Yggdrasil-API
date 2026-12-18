@@ -210,6 +210,7 @@ func main() {
 		player.POST("/profile", playerCtrl.CreateGameProfile)
 		player.POST("/profile/set-default", playerCtrl.SetDefaultProfile)
 		player.GET("/profiles", playerCtrl.ListProfiles)
+		player.POST("/session/exchange", playerCtrl.DesktopExchange)
 		player.DELETE("/profiles/:profile_id", playerCtrl.ScheduleProfileDeletion)
 		player.POST("/profiles/:profile_id/restore", playerCtrl.RestoreProfile)
 		player.POST("/mojang-bind-enable", playerCtrl.EnableMojangBind)

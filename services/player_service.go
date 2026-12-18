@@ -414,3 +414,22 @@ func (ps *PlayerService) SetDefaultProfile(bearer, profileID string) (*PlayerInf
 	log.Printf("[YGG-PLAYER] action=set_default_profile account=%d profile=%s", account.ID, target.ID)
 	return playerInfoFor(account, &target), nil
 }
+
+// ProfileOwner resolves only live profiles linked to a human Core account.
+// Keep the join in one query so a concurrent rebind cannot mix snapshots.
+func (ps *PlayerService) ProfileOwner(profileID string) (*string, error) {
+	var account models.Account
+	ids := database.DB.Model(&models.Profile{}).Select("account_id").Where("id = ?", profileID)
+	err := database.DB.Select("core_user_id").Where("id IN (?) AND cbh = ?", ids, true).Take(&account).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil || account.CoreUserID == nil {
+		return nil, err
+	}
+	owner := normalizeProfileUUID(*account.CoreUserID)
+	if owner == "" {
+		return nil, nil
+	}
+	return &owner, nil
+}

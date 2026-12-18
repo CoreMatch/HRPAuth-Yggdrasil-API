@@ -201,6 +201,7 @@ func main() {
 		admin.POST("/claim-user", adminCtrl.ClaimUser)
 		admin.POST("/force-bind", adminCtrl.ForceBind)
 		admin.GET("/default-profile/:uuid", adminCtrl.DefaultProfile)
+		admin.GET("/profile-owner/:profile_uuid", adminCtrl.ProfileOwner)
 	}
 
 	player := r.Group("/player")

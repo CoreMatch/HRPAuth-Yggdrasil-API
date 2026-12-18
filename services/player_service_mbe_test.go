@@ -433,3 +433,31 @@ func TestResolveAccountRejectsExpiredToken(t *testing.T) {
 		t.Fatalf("err = %v, want ErrAccountNotBound for expired token", err)
 	}
 }
+
+func TestProfileOwnerSeparatesMinecraftFromCore(t *testing.T) {
+	setupPlayerTestDB(t)
+	const core = "00112233445566778899aabbccddeeff"
+	const profile = "11112233445566778899aabbccddeeff"
+	svc := new(PlayerService)
+	exec := func(q string, args ...any) {
+		if err := database.DB.Exec(q, args...).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(id, expected string) {
+		owner, err := svc.ProfileOwner(id)
+		if err != nil || expected == "" && owner != nil || expected != "" && (owner == nil || *owner != expected) {
+			t.Fatalf("unexpected mapping %v", err)
+		}
+	}
+	exec("INSERT INTO accounts(id,cbh) VALUES(1,0)")
+	exec("INSERT INTO profiles(id,account_id) VALUES(?,1)", profile)
+	check(profile, "")
+	exec("UPDATE accounts SET core_user_id=?", core)
+	check(profile, "")
+	exec("UPDATE accounts SET cbh=1")
+	check(profile, core)
+	check(core, "")
+	exec("UPDATE profiles SET deleted_at=CURRENT_TIMESTAMP")
+	check(profile, "")
+}

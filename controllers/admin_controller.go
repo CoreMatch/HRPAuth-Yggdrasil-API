@@ -252,3 +252,24 @@ func isValidEmailFormat(email string) bool {
 	_, err := mail.ParseAddress(email)
 	return err == nil
 }
+func (ac *AdminController) ProfileOwner(c *gin.Context) {
+	tokenCtx, ok := ac.resolveServiceBearer(c)
+	if !ok {
+		return
+	}
+	if !tokenCtx.HasScope("ops.users.read") {
+		respondError(c, http.StatusForbidden, CodeOAuthInsufficientScope, "insufficient scope")
+		return
+	}
+	uuid := c.Param("profile_uuid")
+	if bytes, err := hex.DecodeString(uuid); err != nil || len(bytes) != 16 {
+		respondError(c, http.StatusBadRequest, CodeInvalidRequest, "invalid Minecraft profile UUID")
+		return
+	}
+	owner, err := ac.playerSvc.ProfileOwner(strings.ToLower(uuid))
+	if err != nil {
+		respondError(c, http.StatusInternalServerError, CodeInternalError, "failed to load profile")
+		return
+	}
+	respondOK(c, "ok", gin.H{"core_uuid": owner})
+}
